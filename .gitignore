@@ -1,0 +1,17 @@
+node_modules/
+dist/
+server/dist/
+web/dist/
+config.local.json
+data/
+logs/
+docs/codex-schema/
+*.apk
+web/android/local.properties
+web/android/.gradle/
+web/android/app/build/
+web/android/build/
+web/android/capacitor-cordova-android-plugins/build/
+*.log
+.DS_Store
+Thumbs.db

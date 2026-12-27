@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">双模工作台</string>
+    <string name="title_activity_main">双模工作台</string>
+    <string name="package_name">com.agentbridge.mobile</string>
+    <string name="custom_url_scheme">com.agentbridge.mobile</string>
+</resources>

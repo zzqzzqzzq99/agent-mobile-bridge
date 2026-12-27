@@ -1,0 +1,358 @@
+import type {
+  ActiveRun,
+  AgentHealth,
+  AgentId,
+  ChatMessage,
+  CollabMode,
+  DirEntry,
+  GitSummary,
+  PendingApproval,
+  RecentSessionSummary,
+  Room,
+  ScreenSource,
+  WsEvent
+} from './types';
+
+const TOKEN_STORAGE_KEY = 'amb_access_token';
+const SERVER_URL_STORAGE_KEY = 'amb_server_url';
+
+export function isNativeApp(): boolean {
+  try {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap?.isNativePlatform?.()) return true;
+    return window.location.protocol === 'capacitor:';
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeServerUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export function getServerUrl(): string {
+  try {
+    return normalizeServerUrl(localStorage.getItem(SERVER_URL_STORAGE_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+export function setServerUrl(url: string): void {
+  const clean = normalizeServerUrl(url);
+  if (clean) {
+    localStorage.setItem(SERVER_URL_STORAGE_KEY, clean);
+  } else {
+    localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+  }
+}
+
+export function clearServerUrl(): void {
+  localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+}
+
+export function parseConnectionInput(raw: string): { serverUrl?: string; token?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const hasScheme = /^https?:\/\//i.test(trimmed);
+    const parsed = new URL(hasScheme ? trimmed : `https://${trimmed}`);
+    if (hasScheme || parsed.hostname.includes('.') || parsed.hostname === 'localhost') {
+      const qToken = parsed.searchParams.get('token')?.trim() || undefined;
+      const base = normalizeServerUrl(parsed.origin);
+      return { serverUrl: base, token: qToken };
+    }
+  } catch {
+    // not a URL, treat as raw token
+  }
+  return { token: trimmed };
+}
+
+export function getStoredToken(): string | null {
+  try {
+    const url = new URL(window.location.href);
+    const qToken = url.searchParams.get('token');
+    if (qToken && qToken.trim()) {
+      const clean = qToken.trim();
+      localStorage.setItem(TOKEN_STORAGE_KEY, clean);
+      url.searchParams.delete('token');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      return clean;
+    }
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string): void {
+  localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+}
+
+export function clearStoredToken(): void {
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
+export function hasValidConnectionConfig(): boolean {
+  const token = getStoredToken();
+  if (!token) return false;
+  if (isNativeApp()) {
+    return Boolean(getServerUrl());
+  }
+  return true;
+}
+
+export function buildApiUrl(path: string): string {
+  const serverUrl = getServerUrl();
+  if (serverUrl) {
+    return `${serverUrl}${path}`;
+  }
+  return path;
+}
+
+export function buildWsUrl(token: string): string {
+  const serverUrl = getServerUrl();
+  if (serverUrl) {
+    const wsBase = serverUrl.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+    return `${wsBase}/ws?token=${encodeURIComponent(token)}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(init.headers as Record<string, string> | undefined)
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (init.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const res = await fetch(buildApiUrl(path), { ...init, headers });
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    // ignore
+  }
+  if (!res.ok) {
+    const msg =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `HTTP ${res.status}`;
+    throw new ApiError(res.status, msg);
+  }
+  return data as T;
+}
+
+export const api = {
+  getStatus: () =>
+    request<{
+      ok: boolean;
+      uptimeSec: number;
+      agents: AgentHealth[];
+      activeRuns: ActiveRun[];
+      pendingApprovals: PendingApproval[];
+      allowedRoots: string[];
+    }>('/api/status'),
+
+  listDirs: (dirPath?: string) =>
+    request<{
+      ok: boolean;
+      currentPath: string;
+      parentPath: string | null;
+      roots: string[];
+      entries: DirEntry[];
+    }>(`/api/fs/list${dirPath ? `?path=${encodeURIComponent(dirPath)}` : ''}`),
+
+  listRooms: () => request<{ ok: boolean; rooms: Room[] }>('/api/rooms'),
+
+  createRoom: (payload: { name: string; cwd: string; defaultAgent?: AgentId }) =>
+    request<{ ok: boolean; room: Room }>('/api/rooms', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  deleteRoom: (roomId: string) =>
+    request<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}`, {
+      method: 'DELETE'
+    }),
+
+  getRoomMessages: (roomId: string) =>
+    request<{
+      ok: boolean;
+      room: Room;
+      messages: ChatMessage[];
+      activeRuns: ActiveRun[];
+      pendingApprovals: PendingApproval[];
+    }>(`/api/rooms/${encodeURIComponent(roomId)}/messages`),
+
+  getGit: (roomId: string) =>
+    request<GitSummary & { ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/git`),
+
+  send: (roomId: string, payload: { target: AgentId; prompt: string }) =>
+    request<{ ok: boolean; accepted: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, async: true })
+    }),
+
+  handoff: (
+    roomId: string,
+    payload: { fromMessageId?: string; targetAgent: AgentId; instruction?: string }
+  ) =>
+    request<{ ok: boolean; accepted: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/handoff`, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, async: true })
+    }),
+
+  collab: (roomId: string, payload: { mode: CollabMode; prompt: string }) =>
+    request<{ ok: boolean; accepted: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/collab`, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, async: true })
+    }),
+
+  stop: (roomId: string) =>
+    request<{ ok: boolean; stopped: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/stop`, {
+      method: 'POST'
+    }),
+
+  resolveApproval: (approvalId: string, decision: 'approve' | 'decline', scope: 'once' | 'session' = 'once') =>
+    request<{ ok: boolean }>(`/api/approvals/${encodeURIComponent(approvalId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, scope })
+    }),
+
+  getRecentSessions: (agent: 'all' | 'codex' | 'antigravity' = 'all') =>
+    request<{ ok: boolean; sessions: RecentSessionSummary[] }>(
+      `/api/recent?agent=${encodeURIComponent(agent)}`
+    ),
+
+  openRecentCodex: (threadId: string) =>
+    request<{ ok: boolean; room: Room; hydratedCount: number }>(
+      `/api/recent/codex/${encodeURIComponent(threadId)}/open`,
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
+
+  openRecentAntigravity: (
+    conversationId: string,
+    opts: { source: 'desktop' | 'cli'; cwd?: string | null; title?: string }
+  ) =>
+    request<{ ok: boolean; room: Room; hydratedCount: number }>(
+      `/api/recent/antigravity/${encodeURIComponent(conversationId)}/open`,
+      { method: 'POST', body: JSON.stringify(opts) }
+    ),
+
+  getScreenSources: () =>
+    request<{ ok: boolean; sources: ScreenSource[]; backend: string }>('/api/screen/sources'),
+
+  fetchScreenBlob: async (params: { sourceId: string; width: number; quality: number }): Promise<Blob> => {
+    const token = getStoredToken();
+    const qs = new URLSearchParams({
+      source: params.sourceId,
+      width: String(params.width),
+      quality: String(params.quality),
+      t: String(Date.now())
+    });
+    const res = await fetch(buildApiUrl(`/api/screen/capture?${qs.toString()}`), {
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const err = (await res.json()) as { error?: string };
+        if (err?.error) msg = err.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return res.blob();
+  }
+};
+
+export function createBridgeWebSocket(handlers: {
+  onEvent: (event: WsEvent) => void;
+  onStateChange: (state: 'connected' | 'reconnecting' | 'unauthorized') => void;
+}): () => void {
+  let disposed = false;
+  let ws: WebSocket | null = null;
+  let retryTimer: number | null = null;
+  let attempt = 0;
+
+  const connect = () => {
+    if (disposed) return;
+    const token = getStoredToken();
+    if (!token || (isNativeApp() && !getServerUrl())) {
+      handlers.onStateChange('unauthorized');
+      return;
+    }
+
+    const url = buildWsUrl(token);
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      handlers.onStateChange('reconnecting');
+      retryTimer = window.setTimeout(connect, 2500);
+      return;
+    }
+
+    ws.onopen = () => {
+      attempt = 0;
+      handlers.onStateChange('connected');
+    };
+
+    ws.onmessage = (evt) => {
+      try {
+        const parsed = JSON.parse(String(evt.data)) as WsEvent;
+        handlers.onEvent(parsed);
+      } catch {
+        // ignore
+      }
+    };
+
+    ws.onerror = () => {
+      // handled by onclose
+    };
+
+    ws.onclose = (evt) => {
+      if (disposed) return;
+      if (evt.code === 1008) {
+        handlers.onStateChange('unauthorized');
+        return;
+      }
+      handlers.onStateChange('reconnecting');
+      const delay = Math.min(10000, 1000 * Math.pow(1.5, attempt));
+      attempt += 1;
+      retryTimer = window.setTimeout(connect, delay);
+    };
+  };
+
+  connect();
+
+  return () => {
+    disposed = true;
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
+}
