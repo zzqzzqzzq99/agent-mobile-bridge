@@ -137,7 +137,7 @@ function runPythonCapture(args: string[], stdinBuf?: Buffer, preferredPythonPath
 function computeWindowPriority(title: string, appName: string): number {
   const combined = `${title} ${appName}`.toLowerCase();
   if (combined.includes('antigravity')) return 1;
-  if (combined.includes('codex')) return 2;
+  if (combined.includes('codex') || combined.includes('chatgpt')) return 2;
   if (combined.includes('visual studio code') || combined.includes('code')) return 3;
   if (combined.includes('terminal') || combined.includes('powershell') || combined.includes('cmd')) return 4;
   if (combined.includes('chrome') || combined.includes('edge')) return 5;

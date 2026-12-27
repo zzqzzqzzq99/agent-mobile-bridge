@@ -130,6 +130,15 @@ const MessageItem: React.FC<MessageItemProps> = ({ msg, defaultThinkingOpen = fa
           <Sparkles size={12} />
           {agent === 'codex' ? 'Codex' : 'Antigravity'}
         </span>
+        {(msg.meta?.model || msg.meta?.effort) && (
+          <span className="model-pill">
+            {msg.meta.model || '默认模型'}
+            {msg.meta.effort ? ` · ${msg.meta.effort}` : ''}
+          </span>
+        )}
+        {msg.meta?.syncedCount && msg.meta.syncedCount > 0 ? (
+          <span className="sync-pill">已同步 {msg.meta.syncedCount} 条</span>
+        ) : null}
         {msg.status === 'streaming' && (
           <span className="streaming-pill">
             <Loader2 size={11} className="spin" /> 正在输出...

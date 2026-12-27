@@ -19,10 +19,20 @@ interface ActiveTurn {
   onThinkingDelta: (delta: string) => void;
   onToolEvent: (tool: ToolEvent) => void;
   onApproval: (approval: PendingApproval) => void;
-  resolve: (result: { status: 'done' | 'stopped' | 'error'; error?: string; turnId?: string; durationMs?: number; usage?: Record<string, unknown> }) => void;
+  resolve: (result: {
+    status: 'done' | 'stopped' | 'error';
+    error?: string;
+    turnId?: string;
+    durationMs?: number;
+    usage?: Record<string, unknown>;
+    model?: string;
+    effort?: string;
+  }) => void;
   startedAt: number;
   settled: boolean;
   lastError?: string;
+  model?: string;
+  effort?: string;
 }
 
 interface StoredApproval {
@@ -42,6 +52,7 @@ export class CodexAdapter {
   private activeTurnsByThread = new Map<string, ActiveTurn>();
   private activeTurnsByRoom = new Map<string, ActiveTurn>();
   private pendingApprovals = new Map<string, StoredApproval>();
+  private threadModels = new Map<string, { model?: string; effort?: string }>();
   private version: string | null = null;
   private authState: AgentHealth['authState'] = 'unknown';
   private authDetail: string | undefined;
@@ -509,6 +520,16 @@ export class CodexAdapter {
       return;
     }
 
+    if (method === 'model/rerouted') {
+      const toModel = typeof params.toModel === 'string' ? params.toModel : undefined;
+      if (toModel && threadId) {
+        const prev = this.threadModels.get(threadId) || {};
+        this.threadModels.set(threadId, { ...prev, model: toModel });
+        turn.model = toModel;
+      }
+      return;
+    }
+
     if (method === 'error') {
       const errObj = params.error as { message?: string } | undefined;
       if (errObj?.message) {
@@ -564,11 +585,23 @@ export class CodexAdapter {
         this.onApprovalEvent('resolved', stored.approval);
       }
     }
-    turn.resolve(result);
+    turn.resolve({
+      ...result,
+      model: turn.model ?? this.threadModels.get(turn.threadId)?.model,
+      effort: turn.effort ?? this.threadModels.get(turn.threadId)?.effort
+    });
   }
 
   async ensureThread(cwd: string, existingThreadId: string | null): Promise<string> {
     await this.ensureStarted();
+
+    const recordThreadMeta = (thread?: Record<string, unknown>) => {
+      const id = typeof thread?.id === 'string' ? thread.id : '';
+      if (!id) return;
+      const model = typeof thread?.model === 'string' ? thread.model : undefined;
+      const effort = typeof thread?.reasoningEffort === 'string' ? thread.reasoningEffort : undefined;
+      this.threadModels.set(id, { model, effort });
+    };
 
     if (existingThreadId) {
       try {
@@ -578,8 +611,11 @@ export class CodexAdapter {
           approvalPolicy: this.config.codexApprovalPolicy,
           sandbox: this.config.codexSandbox,
           excludeTurns: true
-        })) as { thread?: { id?: string } };
-        if (res?.thread?.id) return res.thread.id;
+        })) as { thread?: Record<string, unknown> };
+        if (res?.thread?.id) {
+          recordThreadMeta(res.thread);
+          return String(res.thread.id);
+        }
       } catch {
         // Fall through to creating a fresh thread if old thread cannot be resumed
       }
@@ -590,12 +626,13 @@ export class CodexAdapter {
       approvalPolicy: this.config.codexApprovalPolicy,
       sandbox: this.config.codexSandbox,
       threadSource: 'user'
-    })) as { thread?: { id?: string } };
+    })) as { thread?: Record<string, unknown> };
 
     if (!res?.thread?.id) {
       throw new Error('Codex thread/start did not return thread.id');
     }
-    return res.thread.id;
+    recordThreadMeta(res.thread);
+    return String(res.thread.id);
   }
 
   async runTurn(params: {
@@ -604,6 +641,8 @@ export class CodexAdapter {
     prompt: string;
     existingThreadId: string | null;
     readOnly?: boolean;
+    model?: string;
+    effort?: 'low' | 'medium' | 'high' | 'xhigh';
     onThreadId: (threadId: string) => void;
     onTextDelta: (delta: string) => void;
     onThinkingDelta: (delta: string) => void;
@@ -615,9 +654,12 @@ export class CodexAdapter {
     status: 'done' | 'stopped' | 'error';
     error?: string;
     durationMs?: number;
+    model?: string;
+    effort?: string;
   }> {
     const threadId = await this.ensureThread(params.cwd, params.existingThreadId);
     params.onThreadId(threadId);
+    const meta = this.threadModels.get(threadId) || {};
 
     const sandboxPolicy = params.readOnly
       ? { type: 'readOnly', access: { type: 'fullAccess' }, networkAccess: false }
@@ -634,6 +676,8 @@ export class CodexAdapter {
         onApproval: params.onApproval,
         startedAt: Date.now(),
         settled: false,
+        model: params.model || meta.model,
+        effort: params.effort || meta.effort,
         resolve: (res) => resolve({ threadId, ...res })
       };
 
@@ -653,6 +697,8 @@ export class CodexAdapter {
         ]
       };
       if (sandboxPolicy) turnParams.sandboxPolicy = sandboxPolicy;
+      if (params.model) turnParams.model = params.model;
+      if (params.effort) turnParams.effort = params.effort;
 
       this.sendRequest('turn/start', turnParams, 60000)
         .then((res) => {

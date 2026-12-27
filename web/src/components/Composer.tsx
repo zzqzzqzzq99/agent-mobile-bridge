@@ -1,19 +1,29 @@
 import React, { useRef, useState } from 'react';
-import { Send, Square, Layers, Sparkles, GitCompare, Code2, SearchCheck } from 'lucide-react';
-import type { AgentId, CollabMode } from '../types';
+import { Send, Square, Layers, Sparkles, GitCompare, Code2, SearchCheck, Gauge } from 'lucide-react';
+import type { AgentId, CollabMode, ReasoningEffortLevel } from '../types';
 
 export type ComposerMode = AgentId | 'collab';
 
 interface ComposerProps {
   mode: ComposerMode;
   collabPreset: CollabMode;
+  effort: ReasoningEffortLevel;
   isRunning: boolean;
   disabled: boolean;
   onModeChange: (mode: ComposerMode) => void;
   onCollabPresetChange: (preset: CollabMode) => void;
+  onEffortChange: (effort: ReasoningEffortLevel) => void;
   onSend: (text: string) => void;
   onStop: () => void;
 }
+
+const EFFORT_CYCLE: Array<{ id: ReasoningEffortLevel; label: string }> = [
+  { id: 'default', label: '默认' },
+  { id: 'low', label: '快' },
+  { id: 'medium', label: '中' },
+  { id: 'high', label: '深' },
+  { id: 'xhigh', label: '极深' }
+];
 
 const COLLAB_PRESETS: Array<{ id: CollabMode; label: string; desc: string; icon: React.ReactNode }> = [
   { id: 'plan_build', label: '规划 → 实现', desc: 'Antigravity 写方案，Codex 自动实施', icon: <Code2 size={14} /> },
@@ -24,10 +34,12 @@ const COLLAB_PRESETS: Array<{ id: CollabMode; label: string; desc: string; icon:
 export const Composer: React.FC<ComposerProps> = ({
   mode,
   collabPreset,
+  effort,
   isRunning,
   disabled,
   onModeChange,
   onCollabPresetChange,
+  onEffortChange,
   onSend,
   onStop
 }) => {
@@ -120,6 +132,19 @@ export const Composer: React.FC<ComposerProps> = ({
         >
           <Layers size={13} /> {mode === 'collab' ? activePreset.label : '协作'}
         </button>
+        {mode !== 'collab' && (
+          <button
+            className={`effort-chip ${effort !== 'default' ? 'custom' : ''}`}
+            onClick={() => {
+              const idx = EFFORT_CYCLE.findIndex((e) => e.id === effort);
+              const next = EFFORT_CYCLE[(idx + 1) % EFFORT_CYCLE.length];
+              onEffortChange(next.id);
+            }}
+            title="切换推理强度（默认沿用本机配置）"
+          >
+            <Gauge size={12} /> {EFFORT_CYCLE.find((e) => e.id === effort)?.label || '默认'}
+          </button>
+        )}
       </div>
 
       <div className="composer-row">

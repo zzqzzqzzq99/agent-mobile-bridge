@@ -12,6 +12,8 @@ web/android/.gradle/
 web/android/app/build/
 web/android/build/
 web/android/capacitor-cordova-android-plugins/build/
+__pycache__/
+*.pyc
 *.log
 .DS_Store
 Thumbs.db

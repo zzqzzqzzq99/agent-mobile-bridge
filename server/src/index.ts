@@ -17,7 +17,7 @@ import { readProjectJournal } from './projectJournal.js';
 import { listRecentSessions, readAntigravityBrainMessages } from './recentSessions.js';
 import { captureScreenJpeg, controlDesktopWindow, listScreenSources } from './screen.js';
 import { Store } from './store.js';
-import type { AgentId, CollabMode, WsEvent } from './types.js';
+import type { AgentId, CollabMode, ReasoningEffortLevel, WsEvent } from './types.js';
 import { getGitSummary, isPathAllowed, listDirectories } from './workspace.js';
 
 const config = loadOrCreateConfig();
@@ -326,9 +326,14 @@ const server = http.createServer(async (req, res) => {
           }
 
           if (store.getMessages(room.id).length === 0) {
+            let lastHydratedId: string | null = null;
             for (const m of history.messages) {
-              store.addMessage({ ...m, roomId: room.id });
+              const saved = store.addMessage({ ...m, roomId: room.id });
+              lastHydratedId = saved.id;
               hydratedCount += 1;
+            }
+            if (lastHydratedId) {
+              store.updateRoom(room.id, { codexSyncedMessageId: lastHydratedId });
             }
             if (hydratedCount > 0) {
               store.addMessage({
@@ -394,9 +399,14 @@ const server = http.createServer(async (req, res) => {
             store.updateRoom(room.id, { agyConversationId: conversationId });
           }
 
+          let lastHydratedId: string | null = null;
           for (const m of parsedMessages) {
-            store.addMessage({ ...m, roomId: room.id });
+            const saved = store.addMessage({ ...m, roomId: room.id });
+            lastHydratedId = saved.id;
             hydratedCount += 1;
+          }
+          if (source === 'cli' && lastHydratedId) {
+            store.updateRoom(room.id, { agySyncedMessageId: lastHydratedId });
           }
 
           if (source === 'desktop') {
@@ -541,6 +551,12 @@ const server = http.createServer(async (req, res) => {
           const prompt = typeof body.prompt === 'string' ? body.prompt : '';
           const target: AgentId = body.target === 'antigravity' ? 'antigravity' : 'codex';
           const asyncMode = body.async === true;
+          const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+          const effortRaw = typeof body.effort === 'string' ? body.effort : undefined;
+          const effort: ReasoningEffortLevel | undefined =
+            effortRaw && ['default', 'low', 'medium', 'high', 'xhigh'].includes(effortRaw)
+              ? (effortRaw as ReasoningEffortLevel)
+              : undefined;
 
           if (!prompt.trim()) {
             sendJson(res, 400, { ok: false, error: 'prompt is required' });
@@ -548,14 +564,14 @@ const server = http.createServer(async (req, res) => {
           }
 
           if (asyncMode) {
-            void orchestrator.sendDirect({ roomId, target, prompt }).catch(() => {
+            void orchestrator.sendDirect({ roomId, target, prompt, model, effort }).catch(() => {
               // errors already pushed as turn_error events
             });
             sendJson(res, 202, { ok: true, accepted: true });
             return;
           }
 
-          const result = await orchestrator.sendDirect({ roomId, target, prompt });
+          const result = await orchestrator.sendDirect({ roomId, target, prompt, model, effort });
           sendJson(res, 200, { ok: true, ...result });
           return;
         }

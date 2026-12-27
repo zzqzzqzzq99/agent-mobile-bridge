@@ -142,7 +142,10 @@ def find_targets(windows: list[dict]) -> tuple[dict | None, dict | None, dict | 
         if not agy_win and (exe == "antigravity.exe" or "antigravity" in title_low):
             agy_win = win
             continue
-        if not codex_win and (exe == "codex.exe" or ("codex" in title_low and exe not in ("antigravity.exe", "chrome.exe", "msedge.exe"))):
+        if not codex_win and (
+            exe in ("codex.exe", "chatgpt.exe")
+            or (("codex" in title_low or title_low == "chatgpt") and exe not in ("antigravity.exe", "chrome.exe", "msedge.exe"))
+        ):
             codex_win = win
 
     return agy_win, codex_win, wb_win, qr_wins

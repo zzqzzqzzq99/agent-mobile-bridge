@@ -7,6 +7,7 @@ import type {
   DirEntry,
   GitSummary,
   PendingApproval,
+  ReasoningEffortLevel,
   RecentSessionSummary,
   Room,
   ScreenSource,
@@ -231,7 +232,10 @@ export const api = {
       updatedAt: number;
     }>('/api/pairing'),
 
-  send: (roomId: string, payload: { target: AgentId; prompt: string }) =>
+  send: (
+    roomId: string,
+    payload: { target: AgentId; prompt: string; effort?: ReasoningEffortLevel; model?: string }
+  ) =>
     request<{ ok: boolean; accepted: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/send`, {
       method: 'POST',
       body: JSON.stringify({ ...payload, async: true })

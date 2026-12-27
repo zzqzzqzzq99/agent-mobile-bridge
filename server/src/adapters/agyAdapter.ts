@@ -96,6 +96,8 @@ export class AgyAdapter {
     prompt: string;
     existingConversationId: string | null;
     readOnly?: boolean;
+    model?: string;
+    effort?: 'low' | 'medium' | 'high' | 'xhigh';
     onConversationId: (conversationId: string) => void;
     onTextDelta: (delta: string) => void;
     onThinkingDelta: (delta: string) => void;
@@ -106,6 +108,8 @@ export class AgyAdapter {
     error?: string;
     durationMs?: number;
     usage?: Record<string, unknown>;
+    model?: string;
+    effort?: string;
   }> {
     if (!this.canLaunch()) {
       throw new Error('Antigravity CLI (agy.exe) not found.');
@@ -114,6 +118,12 @@ export class AgyAdapter {
     const args: string[] = ['-p', params.prompt, '--output-format', 'stream-json'];
     if (params.existingConversationId) {
       args.push('--conversation', params.existingConversationId);
+    }
+    if (params.model) {
+      args.push('--model', params.model);
+    }
+    if (params.effort) {
+      args.push('--effort', params.effort);
     }
     if (params.readOnly) {
       args.push('--mode', 'plan');
@@ -132,6 +142,7 @@ export class AgyAdapter {
     let finalResponseText = '';
     let finalUsage: Record<string, unknown> | undefined;
     let finalError: string | undefined;
+    let resolvedModel: string | undefined = params.model;
     let deniedActions: Array<{ action?: string; display_name?: string }> = [];
 
     return new Promise((resolve) => {
@@ -164,6 +175,10 @@ export class AgyAdapter {
           if (cid) {
             conversationId = cid;
             params.onConversationId(cid);
+          }
+          const initObj = evt.init && typeof evt.init === 'object' ? (evt.init as Record<string, unknown>) : undefined;
+          if (typeof initObj?.model === 'string' && initObj.model) {
+            resolvedModel = initObj.model;
           }
           return;
         }
@@ -364,7 +379,14 @@ export class AgyAdapter {
 
         if (finalResultStatus === 'SUCCESS' || (code === 0 && !finalError)) {
           this.cachedAuthState = 'ready';
-          resolve({ conversationId, status: 'done', durationMs, usage: finalUsage });
+          resolve({
+            conversationId,
+            status: 'done',
+            durationMs,
+            usage: finalUsage,
+            model: resolvedModel,
+            effort: params.effort
+          });
           return;
         }
 

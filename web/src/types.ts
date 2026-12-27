@@ -1,4 +1,5 @@
 export type AgentId = 'codex' | 'antigravity';
+export type ReasoningEffortLevel = 'default' | 'low' | 'medium' | 'high' | 'xhigh';
 export type MessageRole = 'user' | 'assistant' | 'system';
 export type MessageKind = 'chat' | 'handoff' | 'notice' | 'error';
 export type CollabMode = 'plan_build' | 'build_review' | 'compare';
@@ -36,6 +37,9 @@ export interface ChatMessage {
     threadId?: string;
     turnId?: string;
     conversationId?: string;
+    model?: string;
+    effort?: string;
+    syncedCount?: number;
   };
   createdAt: number;
   updatedAt: number;
@@ -47,6 +51,8 @@ export interface Room {
   cwd: string;
   codexThreadId: string | null;
   agyConversationId: string | null;
+  codexSyncedMessageId?: string | null;
+  agySyncedMessageId?: string | null;
   defaultAgent: AgentId;
   createdAt: number;
   updatedAt: number;

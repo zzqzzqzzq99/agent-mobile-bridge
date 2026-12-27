@@ -72,6 +72,8 @@ export class Store {
       cwd: path.resolve(params.cwd),
       codexThreadId: null,
       agyConversationId: null,
+      codexSyncedMessageId: null,
+      agySyncedMessageId: null,
       defaultAgent: params.defaultAgent || 'codex',
       createdAt: now,
       updatedAt: now
@@ -82,7 +84,22 @@ export class Store {
     return room;
   }
 
-  updateRoom(roomId: string, patch: Partial<Pick<Room, 'name' | 'cwd' | 'codexThreadId' | 'agyConversationId' | 'defaultAgent' | 'lastMessagePreview'>>): Room | null {
+  updateRoom(
+    roomId: string,
+    patch: Partial<
+      Pick<
+        Room,
+        | 'name'
+        | 'cwd'
+        | 'codexThreadId'
+        | 'agyConversationId'
+        | 'codexSyncedMessageId'
+        | 'agySyncedMessageId'
+        | 'defaultAgent'
+        | 'lastMessagePreview'
+      >
+    >
+  ): Room | null {
     const room = this.getRoom(roomId);
     if (!room) return null;
     Object.assign(room, patch, { updatedAt: Date.now() });

@@ -2,7 +2,7 @@ import type { AgyAdapter } from './adapters/agyAdapter.js';
 import type { CodexAdapter } from './adapters/codexAdapter.js';
 import { recordTurnToProjectJournal } from './projectJournal.js';
 import type { Store } from './store.js';
-import type { ActiveRun, AgentId, ChatMessage, CollabMode, ToolEvent, WsEvent } from './types.js';
+import type { ActiveRun, AgentId, ChatMessage, CollabMode, ReasoningEffortLevel, Room, ToolEvent, WsEvent } from './types.js';
 import { getHandoffGitSnippet, withWorkspaceLock } from './workspace.js';
 
 export type BroadcastFn = (event: WsEvent) => void;
@@ -74,12 +74,70 @@ export class Orchestrator {
     return { target: fallback, cleanPrompt: trimmed };
   }
 
+  private async buildCrossAgentDeltaContext(
+    room: Room,
+    target: AgentId,
+    messagesBeforeCurrent: ChatMessage[]
+  ): Promise<{ prefixText: string; syncedCount: number }> {
+    const lastSeenId = target === 'codex' ? room.codexSyncedMessageId : room.agySyncedMessageId;
+    const meaningful = messagesBeforeCurrent.filter(
+      (m) => (m.role === 'user' || m.role === 'assistant') && (m.content.trim().length > 0 || m.tools.length > 0)
+    );
+    if (meaningful.length === 0) return { prefixText: '', syncedCount: 0 };
+
+    let candidates: ChatMessage[];
+    if (lastSeenId) {
+      const idx = meaningful.findIndex((m) => m.id === lastSeenId);
+      const after = idx >= 0 ? meaningful.slice(idx + 1) : meaningful;
+      // Only feed turns that were NOT handled natively by this target agent
+      candidates = after.filter((m) => m.agent !== target || Boolean(m.meta?.collabMode));
+    } else {
+      // First time this agent speaks in this room: give it recent history (e.g., imported desktop thread or prior agent turns)
+      candidates = meaningful;
+    }
+
+    if (candidates.length === 0) return { prefixText: '', syncedCount: 0 };
+
+    const slice = candidates.slice(-8);
+    let body = '';
+    let included = 0;
+    for (const m of slice) {
+      const who = m.role === 'user' ? '用户' : m.agent === 'codex' ? 'Codex' : 'Antigravity';
+      const toolHint =
+        m.tools.length > 0
+          ? `（工具：${m.tools
+              .slice(0, 4)
+              .map((t) => t.title.slice(0, 40))
+              .join('；')}）`
+          : '';
+      const text = m.content.trim().slice(0, 900);
+      const chunk = `[${who}] ${text}${toolHint}\n\n`;
+      if (body.length + chunk.length > 4800 && included > 0) break;
+      body += chunk;
+      included += 1;
+    }
+
+    if (included === 0) return { prefixText: '', syncedCount: 0 };
+    const gitSnippet = await getHandoffGitSnippet(room.cwd);
+    const prefixText = [
+      `【自动同步的跨 Agent 增量上下文（${included} 条）】你与另一位 Agent 共享同一个工作区，以下是自你上次发言以来新增的对话与进展，请在此基础上无缝继续：`,
+      body.trim(),
+      gitSnippet ? `【当前工作区 Git 状态】\n${gitSnippet}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    return { prefixText, syncedCount: included };
+  }
+
   async sendDirect(params: {
     roomId: string;
     target: AgentId;
     prompt: string;
     recordUserMessage?: boolean;
     readOnly?: boolean;
+    model?: string;
+    effort?: ReasoningEffortLevel;
     meta?: ChatMessage['meta'];
   }): Promise<{ target: AgentId; assistantMessage: ChatMessage }> {
     const room = this.store.getRoom(params.roomId);
@@ -93,34 +151,16 @@ export class Orchestrator {
 
     this.store.updateRoom(room.id, { defaultAgent: target });
 
-    const existingMessages = this.store
-      .getMessages(room.id)
-      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0);
-
+    const messagesBefore = this.store.getMessages(room.id);
     let effectivePrompt = cleanPrompt;
-    if (
-      params.recordUserMessage !== false &&
-      target === 'antigravity' &&
-      !room.agyConversationId &&
-      existingMessages.length > 0
-    ) {
-      const recent = existingMessages.slice(-6);
-      let summary = '';
-      for (const m of recent) {
-        const who = m.role === 'user' ? '用户' : m.agent === 'codex' ? 'Codex' : 'Antigravity';
-        const line = `[${who}] ${m.content.trim().slice(0, 700)}\n\n`;
-        if (summary.length + line.length > 3600) break;
-        summary += line;
+    let syncedCount = 0;
+
+    if (params.recordUserMessage !== false) {
+      const delta = await this.buildCrossAgentDeltaContext(room, target, messagesBefore);
+      if (delta.syncedCount > 0) {
+        syncedCount = delta.syncedCount;
+        effectivePrompt = `${delta.prefixText}\n\n【当前用户指令】\n${cleanPrompt}`;
       }
-      const gitSnippet = await getHandoffGitSnippet(room.cwd);
-      effectivePrompt = [
-        '【桌面端历史上下文摘要】以下是本房间之前导入的近期对话，请在此基础上继续工作：',
-        summary.trim(),
-        gitSnippet ? `【当前工作区 Git 状态】\n${gitSnippet}` : '',
-        `【当前用户指令】\n${cleanPrompt}`
-      ]
-        .filter(Boolean)
-        .join('\n\n');
     }
 
     if (params.recordUserMessage !== false) {
@@ -137,6 +177,9 @@ export class Orchestrator {
       this.broadcast({ type: 'message_created', roomId: room.id, payload: userMsg, ts: Date.now() });
     }
 
+    const normalizedEffort =
+      params.effort && params.effort !== 'default' ? params.effort : undefined;
+
     const assistantMessage = await this.executeAgentTurn({
       roomId: room.id,
       cwd: room.cwd,
@@ -144,7 +187,14 @@ export class Orchestrator {
       prompt: effectivePrompt,
       journalPrompt: cleanPrompt,
       readOnly: params.readOnly,
-      meta: params.meta
+      model: params.model,
+      effort: normalizedEffort,
+      meta: {
+        ...params.meta,
+        ...(syncedCount > 0 ? { syncedCount } : {}),
+        ...(params.model ? { model: params.model } : {}),
+        ...(normalizedEffort ? { effort: normalizedEffort } : {})
+      }
     });
 
     return { target, assistantMessage };
@@ -157,6 +207,8 @@ export class Orchestrator {
     prompt: string;
     journalPrompt?: string;
     readOnly?: boolean;
+    model?: string;
+    effort?: 'low' | 'medium' | 'high' | 'xhigh';
     meta?: ChatMessage['meta'];
   }): Promise<ChatMessage> {
     const assistantMsg = this.store.addMessage({
@@ -233,6 +285,8 @@ export class Orchestrator {
             prompt: params.prompt,
             existingThreadId: latestRoom.codexThreadId,
             readOnly: params.readOnly,
+            model: params.model,
+            effort: params.effort,
             onThreadId: (threadId) => {
               const updatedRoom = this.store.updateRoom(params.roomId, { codexThreadId: threadId });
               if (updatedRoom) {
@@ -254,9 +308,18 @@ export class Orchestrator {
               threadId: result.threadId,
               turnId: result.turnId,
               durationMs: result.durationMs,
-              error: result.error
+              error: result.error,
+              model: result.model ?? m.meta?.model,
+              effort: result.effort ?? m.meta?.effort
             };
           })!;
+
+          if (result.status === 'done') {
+            const syncedRoom = this.store.updateRoom(params.roomId, { codexSyncedMessageId: finalMsg.id });
+            if (syncedRoom) {
+              this.broadcast({ type: 'room_updated', roomId: params.roomId, payload: syncedRoom, ts: Date.now() });
+            }
+          }
 
           this.broadcast({
             type: result.status === 'error' ? 'turn_error' : 'turn_done',
@@ -281,6 +344,8 @@ export class Orchestrator {
             prompt: params.prompt,
             existingConversationId: latestRoom.agyConversationId,
             readOnly: params.readOnly,
+            model: params.model,
+            effort: params.effort,
             onConversationId: (conversationId) => {
               const updatedRoom = this.store.updateRoom(params.roomId, { agyConversationId: conversationId });
               if (updatedRoom) {
@@ -299,9 +364,18 @@ export class Orchestrator {
               conversationId: result.conversationId || undefined,
               durationMs: result.durationMs,
               usage: result.usage,
-              error: result.error
+              error: result.error,
+              model: result.model ?? m.meta?.model,
+              effort: result.effort ?? m.meta?.effort
             };
           })!;
+
+          if (result.status === 'done') {
+            const syncedRoom = this.store.updateRoom(params.roomId, { agySyncedMessageId: finalMsg.id });
+            if (syncedRoom) {
+              this.broadcast({ type: 'room_updated', roomId: params.roomId, payload: syncedRoom, ts: Date.now() });
+            }
+          }
 
           this.broadcast({
             type: result.status === 'error' ? 'turn_error' : 'turn_done',

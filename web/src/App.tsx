@@ -24,6 +24,7 @@ import type {
   ChatMessage,
   CollabMode,
   PendingApproval,
+  ReasoningEffortLevel,
   Room,
   ToolEvent,
   WsEvent
@@ -91,6 +92,13 @@ export const App: React.FC = () => {
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode>('codex');
   const [collabPreset, setCollabPreset] = useState<CollabMode>('plan_build');
+  const [effort, setEffort] = useState<ReasoningEffortLevel>(() => {
+    const saved = localStorage.getItem('amb_effort');
+    if (saved && ['default', 'low', 'medium', 'high', 'xhigh'].includes(saved)) {
+      return saved as ReasoningEffortLevel;
+    }
+    return 'default';
+  });
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const activeRoomIdRef = useRef<string | null>(activeRoomId);
@@ -351,7 +359,11 @@ export const App: React.FC = () => {
     if (composerMode === 'collab') {
       await api.collab(activeRoomId, { mode: collabPreset, prompt });
     } else {
-      await api.send(activeRoomId, { target: composerMode, prompt });
+      await api.send(activeRoomId, {
+        target: composerMode,
+        prompt,
+        effort: effort === 'default' ? undefined : effort
+      });
     }
   };
 
@@ -483,10 +495,15 @@ export const App: React.FC = () => {
       <Composer
         mode={composerMode}
         collabPreset={collabPreset}
+        effort={effort}
         isRunning={isRunning}
         disabled={!activeRoomId}
         onModeChange={setComposerMode}
         onCollabPresetChange={setCollabPreset}
+        onEffortChange={(next) => {
+          setEffort(next);
+          localStorage.setItem('amb_effort', next);
+        }}
         onSend={(t) => void handleSend(t)}
         onStop={() => void handleStop()}
       />
