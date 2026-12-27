@@ -117,6 +117,8 @@ export class AgyAdapter {
     }
     if (params.readOnly) {
       args.push('--mode', 'plan');
+    } else if (this.config.agySkipPermissions !== false) {
+      args.push('--dangerously-skip-permissions');
     } else if (this.config.agyMode && this.config.agyMode !== 'default') {
       args.push('--mode', this.config.agyMode);
     }
@@ -130,6 +132,7 @@ export class AgyAdapter {
     let finalResponseText = '';
     let finalUsage: Record<string, unknown> | undefined;
     let finalError: string | undefined;
+    let deniedActions: Array<{ action?: string; display_name?: string }> = [];
 
     return new Promise((resolve) => {
       const proc = spawn(this.config.agyPath!, args, {
@@ -197,28 +200,63 @@ export class AgyAdapter {
 
           // Any other step type (tool calls, run_command, read_file, edit_file, etc.)
           if (stepType && stepType !== 'thinking' && stepType !== 'thought') {
-            const title =
-              typeof step.title === 'string'
-                ? step.title
-                : typeof step.tool_name === 'string'
-                  ? step.tool_name
+            const toolInfo =
+              step.tool_info && typeof step.tool_info === 'object'
+                ? (step.tool_info as Record<string, unknown>)
+                : undefined;
+            const toolParams =
+              toolInfo?.parameters && typeof toolInfo.parameters === 'object'
+                ? (toolInfo.parameters as Record<string, unknown>)
+                : undefined;
+            const toolError =
+              toolInfo?.error && typeof toolInfo.error === 'object'
+                ? (toolInfo.error as Record<string, unknown>)
+                : undefined;
+
+            const toolName =
+              typeof step.tool_name === 'string'
+                ? step.tool_name
+                : typeof toolInfo?.name === 'string'
+                  ? toolInfo.name
                   : stepType;
-            const inputVal =
-              typeof step.input === 'string'
-                ? step.input
-                : step.tool_input
-                  ? JSON.stringify(step.tool_input).slice(0, 1200)
-                  : typeof step.text_delta === 'string'
-                    ? step.text_delta
-                    : undefined;
-            const outputVal =
-              typeof step.output === 'string'
-                ? step.output.slice(0, 2000)
-                : step.tool_output
-                  ? JSON.stringify(step.tool_output).slice(0, 2000)
-                  : undefined;
+
+            let title =
+              typeof step.title === 'string' ? step.title : toolName;
+            if (toolName === 'run_command' && typeof toolParams?.CommandLine === 'string') {
+              title = `$ ${toolParams.CommandLine.replace(/\s+/g, ' ').slice(0, 120)}`;
+            }
+
+            let inputVal: string | undefined;
+            if (toolName === 'run_command' && typeof toolParams?.CommandLine === 'string') {
+              inputVal = toolParams.CommandLine.slice(0, 2000);
+            } else if (toolParams) {
+              inputVal = JSON.stringify(toolParams, null, 2).slice(0, 1500);
+            } else if (typeof step.input === 'string') {
+              inputVal = step.input.slice(0, 1500);
+            } else if (step.tool_input) {
+              inputVal = JSON.stringify(step.tool_input).slice(0, 1500);
+            } else if (typeof step.text_delta === 'string') {
+              inputVal = step.text_delta.slice(0, 1500);
+            }
+
+            let outputVal: string | undefined;
+            if (typeof toolError?.message === 'string' && toolError.message) {
+              outputVal = toolError.message.slice(0, 2500);
+            } else if (typeof toolInfo?.output === 'string') {
+              outputVal = toolInfo.output.slice(0, 2500);
+            } else if (toolInfo?.result !== undefined) {
+              outputVal =
+                typeof toolInfo.result === 'string'
+                  ? toolInfo.result.slice(0, 2500)
+                  : JSON.stringify(toolInfo.result).slice(0, 2500);
+            } else if (typeof step.output === 'string') {
+              outputVal = step.output.slice(0, 2500);
+            } else if (step.tool_output) {
+              outputVal = JSON.stringify(step.tool_output).slice(0, 2500);
+            }
+
             const toolStatus: ToolEvent['status'] =
-              state === 'ERROR' || state === 'FAILED'
+              state === 'ERROR' || state === 'FAILED' || Boolean(toolError)
                 ? 'failed'
                 : state === 'DONE' || state === 'COMPLETED'
                   ? 'completed'
@@ -226,7 +264,7 @@ export class AgyAdapter {
 
             params.onToolEvent({
               id: `agy_${stepIdx}`,
-              name: stepType,
+              name: toolName,
               title,
               input: inputVal,
               output: outputVal,
@@ -250,6 +288,9 @@ export class AgyAdapter {
           }
           if (typeof res.error === 'string') {
             finalError = res.error;
+          }
+          if (Array.isArray(res.denied_actions)) {
+            deniedActions = res.denied_actions as Array<{ action?: string; display_name?: string }>;
           }
           if (res.usage && typeof res.usage === 'object') {
             finalUsage = res.usage as Record<string, unknown>;
@@ -309,6 +350,18 @@ export class AgyAdapter {
         }
 
         const durationMs = Date.now() - startedAt;
+        if (!sawAnyTextDelta && !finalResponseText.trim() && deniedActions.length > 0) {
+          const names = deniedActions.map((d) => d.display_name || d.action || 'unknown').join(', ');
+          resolve({
+            conversationId,
+            status: 'error',
+            error: `工具执行被权限策略拒绝: ${names}（请在 config.local.json 确认 agySkipPermissions 为 true）`,
+            durationMs,
+            usage: finalUsage
+          });
+          return;
+        }
+
         if (finalResultStatus === 'SUCCESS' || (code === 0 && !finalError)) {
           this.cachedAuthState = 'ready';
           resolve({ conversationId, status: 'done', durationMs, usage: finalUsage });

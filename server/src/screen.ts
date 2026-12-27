@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CAPTURE_PY_PATH = path.resolve(__dirname, '..', 'scripts', 'capture_screen.py');
+const WINDOW_CTRL_PY_PATH = path.resolve(__dirname, '..', 'scripts', 'window_control.py');
 
 export interface ScreenSource {
   id: string;
@@ -305,4 +306,48 @@ export async function captureScreenJpeg(params: {
 
   frameCache.set(cacheKey, { buffer: finalBuffer, width, height, sourceTitle, ts: Date.now() });
   return { buffer: finalBuffer, width, height, sourceTitle };
+}
+
+export async function controlDesktopWindow(params: {
+  action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr' | 'focus_window';
+  hwnd?: number;
+  pythonPath?: string | null;
+}): Promise<{ ok: boolean; message: string; found?: { antigravity: boolean; codex: boolean; qrHidden: number } }> {
+  const py = findPythonPath(params.pythonPath);
+  if (!py || !fs.existsSync(WINDOW_CTRL_PY_PATH)) {
+    throw new Error('未找到 Python 环境，无法执行远程窗口控制');
+  }
+  const args = [WINDOW_CTRL_PY_PATH, params.action];
+  if (params.action === 'focus_window' && params.hwnd) {
+    args.push(String(params.hwnd));
+  }
+
+  const out = await new Promise<string>((resolve, reject) => {
+    const proc = spawn(py, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch { /* ignore */ }
+      reject(new Error('窗口控制超时'));
+    }, 6000);
+    proc.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+    proc.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(stderr.trim() || stdout.trim() || `window_control exited ${code}`));
+    });
+  });
+
+  // Invalidate frame cache so the next screenshot immediately reflects the new window layout
+  frameCache.clear();
+  return JSON.parse(out) as { ok: boolean; message: string; found?: { antigravity: boolean; codex: boolean; qrHidden: number } };
 }

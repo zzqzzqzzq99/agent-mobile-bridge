@@ -121,5 +121,6 @@ export interface AppConfig {
   codexApprovalPolicy: 'untrusted' | 'on-request' | 'never';
   codexSandbox: 'read-only' | 'workspace-write' | 'danger-full-access';
   agyMode: 'accept-edits' | 'auto' | 'plan' | 'default';
+  agySkipPermissions: boolean;
   pythonPath?: string | null;
 }

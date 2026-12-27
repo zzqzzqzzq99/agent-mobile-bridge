@@ -92,6 +92,36 @@ export class Orchestrator {
 
     this.store.updateRoom(room.id, { defaultAgent: target });
 
+    const existingMessages = this.store
+      .getMessages(room.id)
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0);
+
+    let effectivePrompt = cleanPrompt;
+    if (
+      params.recordUserMessage !== false &&
+      target === 'antigravity' &&
+      !room.agyConversationId &&
+      existingMessages.length > 0
+    ) {
+      const recent = existingMessages.slice(-6);
+      let summary = '';
+      for (const m of recent) {
+        const who = m.role === 'user' ? '用户' : m.agent === 'codex' ? 'Codex' : 'Antigravity';
+        const line = `[${who}] ${m.content.trim().slice(0, 700)}\n\n`;
+        if (summary.length + line.length > 3600) break;
+        summary += line;
+      }
+      const gitSnippet = await getHandoffGitSnippet(room.cwd);
+      effectivePrompt = [
+        '【桌面端历史上下文摘要】以下是本房间之前导入的近期对话，请在此基础上继续工作：',
+        summary.trim(),
+        gitSnippet ? `【当前工作区 Git 状态】\n${gitSnippet}` : '',
+        `【当前用户指令】\n${cleanPrompt}`
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    }
+
     if (params.recordUserMessage !== false) {
       const userMsg = this.store.addMessage({
         roomId: room.id,
@@ -110,7 +140,7 @@ export class Orchestrator {
       roomId: room.id,
       cwd: room.cwd,
       agent: target,
-      prompt: cleanPrompt,
+      prompt: effectivePrompt,
       readOnly: params.readOnly,
       meta: params.meta
     });

@@ -13,7 +13,7 @@ import {
 } from './config.js';
 import { Orchestrator } from './orchestrator.js';
 import { listRecentSessions, readAntigravityBrainMessages } from './recentSessions.js';
-import { captureScreenJpeg, listScreenSources } from './screen.js';
+import { captureScreenJpeg, controlDesktopWindow, listScreenSources } from './screen.js';
 import { Store } from './store.js';
 import type { AgentId, CollabMode, WsEvent } from './types.js';
 import { getGitSummary, isPathAllowed, listDirectories } from './workspace.js';
@@ -213,6 +213,27 @@ const server = http.createServer(async (req, res) => {
             'X-Screen-Source': encodeURIComponent(shot.sourceTitle)
           });
           res.end(shot.buffer);
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/screen/window') {
+        const body = await readJsonBody(req);
+        const actionRaw = typeof body.action === 'string' ? body.action : '';
+        if (!['tile_ai', 'focus_antigravity', 'focus_codex', 'hide_qr', 'focus_window'].includes(actionRaw)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid window action' });
+          return;
+        }
+        const hwnd = typeof body.hwnd === 'number' ? body.hwnd : undefined;
+        try {
+          const result = await controlDesktopWindow({
+            action: actionRaw as 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr' | 'focus_window',
+            hwnd,
+            pythonPath: config.pythonPath
+          });
+          sendJson(res, 200, result);
         } catch (err) {
           sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }

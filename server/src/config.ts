@@ -97,15 +97,17 @@ export function loadOrCreateConfig(): AppConfig {
     cloudflaredPath: detectedCf,
     tunnelName: null,
     tunnelUrl: null,
-    codexApprovalPolicy: 'on-request',
+    codexApprovalPolicy: 'never',
     codexSandbox: 'workspace-write',
-    agyMode: 'accept-edits'
+    agyMode: 'accept-edits',
+    agySkipPermissions: true
   };
 
   let existing: Partial<AppConfig> = {};
   if (fs.existsSync(CONFIG_PATH)) {
     try {
-      existing = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) as Partial<AppConfig>;
+      const raw = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '');
+      existing = JSON.parse(raw) as Partial<AppConfig>;
     } catch {
       existing = {};
     }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Monitor, Maximize2, Pause, Play, RefreshCw, X } from 'lucide-react';
+import { Monitor, Maximize2, Pause, Play, RefreshCw, X, LayoutGrid, EyeOff } from 'lucide-react';
 import { api } from '../api';
 import type { ScreenSource } from '../types';
 
@@ -17,6 +17,8 @@ export const ScreenMonitor: React.FC<ScreenMonitorProps> = ({ open, onClose }) =
   const [fullscreen, setFullscreen] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+  const [notice, setNotice] = useState<string>('');
+  const [ctrlBusy, setCtrlBusy] = useState<boolean>(false);
   const [updatedAt, setUpdatedAt] = useState<string>('');
 
   const prevUrlRef = useRef<string>('');
@@ -103,6 +105,31 @@ export const ScreenMonitor: React.FC<ScreenMonitorProps> = ({ open, onClose }) =
     void captureFrame(true);
   };
 
+  const runWindowAction = async (
+    action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr'
+  ) => {
+    setCtrlBusy(true);
+    setNotice('');
+    try {
+      const res = await api.controlWindow(action);
+      setNotice(res.message);
+      // Switch monitor preview to full primary screen for side-by-side tiling
+      if (action === 'tile_ai' && sources.length > 0) {
+        const primary = sources.find((s) => s.kind === 'monitor');
+        if (primary) setSourceId(primary.id);
+      }
+      window.setTimeout(() => {
+        void loadSources();
+        void captureFrame(false);
+      }, 350);
+      window.setTimeout(() => setNotice(''), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '窗口控制失败');
+    } finally {
+      setCtrlBusy(false);
+    }
+  };
+
   return (
     <>
       <section className="monitor-panel">
@@ -149,6 +176,39 @@ export const ScreenMonitor: React.FC<ScreenMonitorProps> = ({ open, onClose }) =
             </button>
           </div>
         </div>
+
+        <div className="monitor-actions-bar">
+          <button
+            className="win-chip"
+            disabled={ctrlBusy}
+            onClick={() => void runWindowAction('tile_ai')}
+          >
+            <LayoutGrid size={12} /> 双AI并排
+          </button>
+          <button
+            className="win-chip agy"
+            disabled={ctrlBusy}
+            onClick={() => void runWindowAction('focus_antigravity')}
+          >
+            Antigravity置顶
+          </button>
+          <button
+            className="win-chip codex"
+            disabled={ctrlBusy}
+            onClick={() => void runWindowAction('focus_codex')}
+          >
+            Codex置顶
+          </button>
+          <button
+            className="win-chip"
+            disabled={ctrlBusy}
+            onClick={() => void runWindowAction('hide_qr')}
+          >
+            <EyeOff size={12} /> 收起扫码页
+          </button>
+        </div>
+
+        {notice && <div className="monitor-notice">{notice}</div>}
 
         <div className="monitor-viewport" onClick={openFullscreen}>
           {error ? (

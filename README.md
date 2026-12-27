@@ -11,7 +11,7 @@
   - `实现 → 审查`：Codex 完成改动 → 自动交接给 Antigravity 审查 diff 和潜在问题
   - `双模对比`：两者只读并行分析同一问题，方便对比方案
 - **电脑近期工作同步**：侧边栏直接列出 Codex 桌面端历史会话（通过 `thread/resume` 原生续聊）以及 Antigravity 桌面端 / CLI 近期进度（导入对话记录，一键继续或转交）
-- **可折叠电脑监控小屏**：顶部一键展开轻量 JPEG 快照小屏，支持主屏幕或单独锁定 Antigravity / Codex 客户端窗口，3 秒自动刷新、点击全屏双指放大，收起后零流量
+- **可折叠电脑监控小屏 + 远程切窗**：顶部一键展开轻量 JPEG 快照小屏，支持主屏幕或单独锁定 Antigravity / Codex 窗口，内置「双AI并排 / Antigravity置顶 / Codex置顶 / 收起扫码页」快捷按钮，3 秒自动刷新、点击全屏双指放大，收起后零流量
 - **远程审批 & Git Diff**：Codex 请求执行命令或修改文件时，手机端弹出「允许一次 / 本会话允许 / 拒绝」卡片并震动提醒；右上角一键查看 `git status` 与彩色 `git diff`
 - **原生 Android App（Capacitor 6）**：内置摄像头扫码器，独立 App 切屏不丢，域名变化时点顶部「扫码重连」1 秒更新
 - **零 VPN 冲突公网穿透**：优先走 **Cloudflare Tunnel**；当临时域名触发 429 限流时自动回退至 Windows 内置 OpenSSH **`serveo.net` HTTPS 隧道**
@@ -55,7 +55,7 @@ npm run build
 - 自动建立公网加密隧道并在浏览器弹出**高清白底 SVG 二维码页面**（可加 `-Tunnel serveo` 或 `-Tunnel cloudflare` 手动指定通道）
 
 ### 4. 连接 Android 手机
-- **推荐（原生 App）**：前往 GitHub [Releases](../../releases) 下载最新 `agent-mobile-bridge-v0.1.0.apk` 安装，打开 App 点 **「扫码连接电脑」** 扫一下浏览器弹出的二维码即可。
+- **推荐（原生 App）**：前往 GitHub [Releases](../../releases) 下载最新 `agent-mobile-bridge-v0.2.0.apk` 安装，打开 App 点 **「扫码连接电脑」** 扫一下浏览器弹出的二维码即可。
 - **免安装（PWA）**：直接用 Android Chrome / Edge 扫码打开 → 菜单选「添加到主屏幕」。
 
 > 注：若使用 `serveo.net` 备用通道且手机浏览器首次出现安全提示页，点击继续即可。使用「监控小屏」时需保持电脑**未锁屏**（可以关显示器息屏）。

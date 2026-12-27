@@ -257,6 +257,19 @@ export const api = {
   getScreenSources: () =>
     request<{ ok: boolean; sources: ScreenSource[]; backend: string }>('/api/screen/sources'),
 
+  controlWindow: (
+    action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr' | 'focus_window',
+    hwnd?: number
+  ) =>
+    request<{
+      ok: boolean;
+      message: string;
+      found?: { antigravity: boolean; codex: boolean; qrHidden: number };
+    }>('/api/screen/window', {
+      method: 'POST',
+      body: JSON.stringify({ action, hwnd })
+    }),
+
   fetchScreenBlob: async (params: { sourceId: string; width: number; quality: number }): Promise<Blob> => {
     const token = getStoredToken();
     const qs = new URLSearchParams({
