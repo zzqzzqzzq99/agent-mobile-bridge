@@ -59,6 +59,15 @@ try {
     $env:BRIDGE_PORT = "$Port"
   }
 
+  # Best-effort: start Antigravity shared CLI server so desktop `agy --hub` / `agy -r` shares live session state
+  $agyCmd = Get-Command agy -ErrorAction SilentlyContinue
+  if ($agyCmd) {
+    try {
+      & $agyCmd.Source server start *> $null
+      Write-Host "[Antigravity] 已确保共享 CLI 服务运行（电脑端可用 agy --hub / agy -r 接管）" -ForegroundColor DarkGray
+    } catch { }
+  }
+
   Write-Host "[Server] 正在启动本地桥接网关..." -ForegroundColor Cyan
   $serverProc = Start-Process -FilePath "node" -ArgumentList "`"$(Join-Path $Root 'server\dist\index.js')`"" -WorkingDirectory $Root -NoNewWindow -PassThru
 
@@ -83,6 +92,7 @@ try {
   $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
   $token = $cfg.accessToken
   $localUrl = "http://127.0.0.1:$activePort/?token=$token"
+  $desktopLiveUrl = "http://127.0.0.1:$activePort/?token=$token&desktop=1&pair=1"
 
   $publicBase = $null
   $tunnelLabel = ""
@@ -204,23 +214,26 @@ try {
 
   if ($publicBase) {
     $mobileUrl = "$publicBase/?token=$token"
+    try {
+      $pairPayload = @{ publicBase = $publicBase; tunnelLabel = $tunnelLabel } | ConvertTo-Json -Compress
+      Invoke-RestMethod -Uri "http://127.0.0.1:$activePort/api/pairing" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body $pairPayload -TimeoutSec 5 | Out-Null
+    } catch { }
     Write-Host "  公网隧道通道: $tunnelLabel" -ForegroundColor Cyan
     Write-Host "  手机公网地址: $mobileUrl" -ForegroundColor Yellow
     if ($tunnelLabel -like "*Serveo*") {
       Write-Host "  提示：首次在手机浏览器打开 Serveo 链接时，如出现安全确认页点「继续」即可。" -ForegroundColor DarkYellow
     }
     Write-Host ""
-    Write-Host "  正在生成高清白底二维码页面并自动在浏览器打开..." -ForegroundColor Cyan
+    Write-Host "  正在生成备用扫码页并打开电脑端实时工作台..." -ForegroundColor Cyan
     Write-Host ""
     node (Join-Path $Root "server\dist\qr.js") $mobileUrl $pairHtml
-    if (Test-Path $pairHtml) {
-      Start-Process $pairHtml
-      Write-Host "  二维码页面已打开：$pairHtml" -ForegroundColor Green
-    }
+    Start-Process $desktopLiveUrl
+    Write-Host "  电脑端实时工作台已打开（手机连上后二维码会自动收起，实时同步对话与思维链）" -ForegroundColor Green
     Write-Host ""
     Write-Host "  提示：出门前保持本窗口开启；按 Ctrl+C 可安全退出并恢复休眠。" -ForegroundColor DarkGray
   } else {
-    Write-Host "  未能建立公网隧道，请检查 logs\cloudflared-err.log 或 logs\serveo-err.log" -ForegroundColor Red
+    Start-Process $desktopLiveUrl
+    Write-Host "  未能建立公网隧道，已打开本地工作台；请检查 logs\cloudflared-err.log 或 logs\serveo-err.log" -ForegroundColor Red
   }
 
   while (-not $serverProc.HasExited -and (-not $tunnelProc -or -not $tunnelProc.HasExited)) {

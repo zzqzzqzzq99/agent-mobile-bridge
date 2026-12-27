@@ -65,11 +65,12 @@ const ToolCard: React.FC<{ tool: ToolEvent }> = ({ tool }) => {
 
 interface MessageItemProps {
   msg: ChatMessage;
+  defaultThinkingOpen?: boolean;
   onHandoff: (fromMessageId: string, targetAgent: AgentId, instruction?: string) => void;
 }
 
-const MessageItem: React.FC<MessageItemProps> = ({ msg, onHandoff }) => {
-  const [thinkingOpen, setThinkingOpen] = useState(false);
+const MessageItem: React.FC<MessageItemProps> = ({ msg, defaultThinkingOpen = false, onHandoff }) => {
+  const [thinkingOpen, setThinkingOpen] = useState(defaultThinkingOpen);
   const [copied, setCopied] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [handoffNote, setHandoffNote] = useState('');
@@ -215,11 +216,17 @@ const MessageItem: React.FC<MessageItemProps> = ({ msg, onHandoff }) => {
 
 interface MessageListProps {
   messages: ChatMessage[];
+  defaultThinkingOpen?: boolean;
   onHandoff: (fromMessageId: string, targetAgent: AgentId, instruction?: string) => void;
   onQuickPrompt: (prompt: string) => void;
 }
 
-export const MessageList: React.FC<MessageListProps> = ({ messages, onHandoff, onQuickPrompt }) => {
+export const MessageList: React.FC<MessageListProps> = ({
+  messages,
+  defaultThinkingOpen = false,
+  onHandoff,
+  onQuickPrompt
+}) => {
   if (messages.length === 0) {
     return (
       <div className="empty-chat">
@@ -240,8 +247,13 @@ export const MessageList: React.FC<MessageListProps> = ({ messages, onHandoff, o
 
   return (
     <div className="message-list">
-      {messages.map((m) => (
-        <MessageItem key={m.id} msg={m} onHandoff={onHandoff} />
+      {messages.map((m, idx) => (
+        <MessageItem
+          key={m.id}
+          msg={m}
+          defaultThinkingOpen={defaultThinkingOpen && (m.status === 'streaming' || idx >= messages.length - 2)}
+          onHandoff={onHandoff}
+        />
       ))}
     </div>
   );

@@ -139,7 +139,8 @@ export interface WsEvent {
     | 'room_updated'
     | 'room_deleted'
     | 'runs_updated'
-    | 'status_update';
+    | 'status_update'
+    | 'client_connected';
   roomId?: string;
   payload: unknown;
   ts: number;

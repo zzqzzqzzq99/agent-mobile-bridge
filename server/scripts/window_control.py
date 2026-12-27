@@ -4,6 +4,7 @@ Usage:
   python window_control.py tile_ai
   python window_control.py focus_antigravity
   python window_control.py focus_codex
+  python window_control.py focus_workbench
   python window_control.py hide_qr
   python window_control.py focus_window <hwnd>
 """
@@ -122,16 +123,21 @@ def place_window(hwnd: int, x: int, y: int, w: int, h: int) -> None:
     bring_to_front(hwnd)
 
 
-def find_targets(windows: list[dict]) -> tuple[dict | None, dict | None, list[dict]]:
+def find_targets(windows: list[dict]) -> tuple[dict | None, dict | None, dict | None, list[dict]]:
     agy_win = None
     codex_win = None
+    wb_win = None
     qr_wins = []
 
     for win in windows:
         exe = win["exe"]
-        title_low = win["title"].lower()
-        if "扫码连接双模工作台" in win["title"]:
+        title = win["title"]
+        title_low = title.lower()
+        if "扫码连接双模工作台" in title:
             qr_wins.append(win)
+            continue
+        if not wb_win and "双模工作台" in title:
+            wb_win = win
             continue
         if not agy_win and (exe == "antigravity.exe" or "antigravity" in title_low):
             agy_win = win
@@ -139,16 +145,16 @@ def find_targets(windows: list[dict]) -> tuple[dict | None, dict | None, list[di
         if not codex_win and (exe == "codex.exe" or ("codex" in title_low and exe not in ("antigravity.exe", "chrome.exe", "msedge.exe"))):
             codex_win = win
 
-    return agy_win, codex_win, qr_wins
+    return agy_win, codex_win, wb_win, qr_wins
 
 
 def main() -> int:
     action = sys.argv[1] if len(sys.argv) >= 2 else "tile_ai"
     windows = enum_app_windows()
-    agy_win, codex_win, qr_wins = find_targets(windows)
+    agy_win, codex_win, wb_win, qr_wins = find_targets(windows)
 
     qr_hidden = 0
-    if action in ("hide_qr", "tile_ai", "focus_antigravity", "focus_codex"):
+    if action in ("hide_qr", "tile_ai", "focus_antigravity", "focus_codex", "focus_workbench"):
         for qw in qr_wins:
             user32.ShowWindow(qw["hwnd"], SW_MINIMIZE)
             qr_hidden += 1
@@ -167,6 +173,12 @@ def main() -> int:
             msg = "已将 Codex 置顶显示"
         else:
             msg = "未检测到打开的 Codex 窗口"
+    elif action == "focus_workbench":
+        if wb_win:
+            bring_to_front(wb_win["hwnd"])
+            msg = "已将电脑端实时工作台置顶显示"
+        else:
+            msg = "未检测到打开的实时工作台浏览器窗口"
     elif action == "focus_window":
         if len(sys.argv) < 3:
             print(json.dumps({"ok": False, "error": "missing hwnd"}, ensure_ascii=False))
@@ -201,6 +213,7 @@ def main() -> int:
                 "found": {
                     "antigravity": bool(agy_win),
                     "codex": bool(codex_win),
+                    "workbench": bool(wb_win),
                     "qrHidden": qr_hidden,
                 },
             },

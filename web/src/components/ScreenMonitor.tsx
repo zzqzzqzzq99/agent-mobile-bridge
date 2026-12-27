@@ -106,7 +106,7 @@ export const ScreenMonitor: React.FC<ScreenMonitorProps> = ({ open, onClose }) =
   };
 
   const runWindowAction = async (
-    action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr'
+    action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'focus_workbench' | 'hide_qr'
   ) => {
     setCtrlBusy(true);
     setNotice('');
@@ -178,6 +178,13 @@ export const ScreenMonitor: React.FC<ScreenMonitorProps> = ({ open, onClose }) =
         </div>
 
         <div className="monitor-actions-bar">
+          <button
+            className="win-chip"
+            disabled={ctrlBusy}
+            onClick={() => void runWindowAction('focus_workbench')}
+          >
+            实时工作台
+          </button>
           <button
             className="win-chip"
             disabled={ctrlBusy}

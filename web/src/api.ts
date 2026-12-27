@@ -110,14 +110,14 @@ export function buildApiUrl(path: string): string {
   return path;
 }
 
-export function buildWsUrl(token: string): string {
+export function buildWsUrl(token: string, clientKind: 'mobile' | 'desktop' = 'mobile'): string {
   const serverUrl = getServerUrl();
   if (serverUrl) {
     const wsBase = serverUrl.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
-    return `${wsBase}/ws?token=${encodeURIComponent(token)}`;
+    return `${wsBase}/ws?token=${encodeURIComponent(token)}&client=${clientKind}`;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+  return `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}&client=${clientKind}`;
 }
 
 export class ApiError extends Error {
@@ -202,6 +202,35 @@ export const api = {
   getGit: (roomId: string) =>
     request<GitSummary & { ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/git`),
 
+  getJournal: (roomId: string) =>
+    request<{
+      ok: boolean;
+      exists: boolean;
+      inProject: boolean;
+      worklogPath: string;
+      latestContextPath: string;
+      content: string;
+      codexThreadId: string | null;
+      agyConversationId: string | null;
+    }>(`/api/rooms/${encodeURIComponent(roomId)}/journal`),
+
+  updateRoomCwd: (roomId: string, cwd: string) =>
+    request<{ ok: boolean; room: Room }>(`/api/rooms/${encodeURIComponent(roomId)}/cwd`, {
+      method: 'POST',
+      body: JSON.stringify({ cwd })
+    }),
+
+  getPairing: () =>
+    request<{
+      ok: boolean;
+      publicBase: string | null;
+      tunnelLabel: string;
+      localUrl: string;
+      mobileUrl: string;
+      qrSvg: string;
+      updatedAt: number;
+    }>('/api/pairing'),
+
   send: (roomId: string, payload: { target: AgentId; prompt: string }) =>
     request<{ ok: boolean; accepted: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/send`, {
       method: 'POST',
@@ -258,13 +287,13 @@ export const api = {
     request<{ ok: boolean; sources: ScreenSource[]; backend: string }>('/api/screen/sources'),
 
   controlWindow: (
-    action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr' | 'focus_window',
+    action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'focus_workbench' | 'hide_qr' | 'focus_window',
     hwnd?: number
   ) =>
     request<{
       ok: boolean;
       message: string;
-      found?: { antigravity: boolean; codex: boolean; qrHidden: number };
+      found?: { antigravity: boolean; codex: boolean; workbench?: boolean; qrHidden: number };
     }>('/api/screen/window', {
       method: 'POST',
       body: JSON.stringify({ action, hwnd })
@@ -299,6 +328,7 @@ export const api = {
 };
 
 export function createBridgeWebSocket(handlers: {
+  clientKind?: 'mobile' | 'desktop';
   onEvent: (event: WsEvent) => void;
   onStateChange: (state: 'connected' | 'reconnecting' | 'unauthorized') => void;
 }): () => void {
@@ -315,7 +345,7 @@ export function createBridgeWebSocket(handlers: {
       return;
     }
 
-    const url = buildWsUrl(token);
+    const url = buildWsUrl(token, handlers.clientKind || 'mobile');
     try {
       ws = new WebSocket(url);
     } catch {

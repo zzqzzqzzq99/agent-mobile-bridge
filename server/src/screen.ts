@@ -309,10 +309,10 @@ export async function captureScreenJpeg(params: {
 }
 
 export async function controlDesktopWindow(params: {
-  action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr' | 'focus_window';
+  action: 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'focus_workbench' | 'hide_qr' | 'focus_window';
   hwnd?: number;
   pythonPath?: string | null;
-}): Promise<{ ok: boolean; message: string; found?: { antigravity: boolean; codex: boolean; qrHidden: number } }> {
+}): Promise<{ ok: boolean; message: string; found?: { antigravity: boolean; codex: boolean; workbench?: boolean; qrHidden: number } }> {
   const py = findPythonPath(params.pythonPath);
   if (!py || !fs.existsSync(WINDOW_CTRL_PY_PATH)) {
     throw new Error('未找到 Python 环境，无法执行远程窗口控制');
@@ -349,5 +349,5 @@ export async function controlDesktopWindow(params: {
 
   // Invalidate frame cache so the next screenshot immediately reflects the new window layout
   frameCache.clear();
-  return JSON.parse(out) as { ok: boolean; message: string; found?: { antigravity: boolean; codex: boolean; qrHidden: number } };
+  return JSON.parse(out) as { ok: boolean; message: string; found?: { antigravity: boolean; codex: boolean; workbench?: boolean; qrHidden: number } };
 }

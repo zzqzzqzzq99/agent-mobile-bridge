@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
+import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AgyAdapter } from './adapters/agyAdapter.js';
 import { CodexAdapter } from './adapters/codexAdapter.js';
@@ -12,6 +13,7 @@ import {
   saveConfig
 } from './config.js';
 import { Orchestrator } from './orchestrator.js';
+import { readProjectJournal } from './projectJournal.js';
 import { listRecentSessions, readAntigravityBrainMessages } from './recentSessions.js';
 import { captureScreenJpeg, controlDesktopWindow, listScreenSources } from './screen.js';
 import { Store } from './store.js';
@@ -24,6 +26,15 @@ store.markOrphanedStreamingMessagesStopped();
 
 const startedAt = Date.now();
 const wsClients = new Set<WebSocket>();
+let pairingState: {
+  publicBase: string | null;
+  tunnelLabel: string;
+  updatedAt: number;
+} = {
+  publicBase: config.tunnelUrl || null,
+  tunnelLabel: config.tunnelName ? 'Cloudflare Named Tunnel' : '',
+  updatedAt: Date.now()
+};
 
 function broadcast(event: WsEvent): void {
   const payload = JSON.stringify(event);
@@ -219,17 +230,58 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/pairing') {
+        const localUrl = `http://${config.host}:${config.port}/?token=${config.accessToken}`;
+        const mobileUrl = pairingState.publicBase
+          ? `${pairingState.publicBase.replace(/\/+$/, '')}/?token=${config.accessToken}`
+          : localUrl;
+        let qrSvg = '';
+        try {
+          qrSvg = await QRCode.toString(mobileUrl, {
+            type: 'svg',
+            errorCorrectionLevel: 'L',
+            margin: 3,
+            color: { dark: '#000000', light: '#ffffff' }
+          });
+        } catch {
+          qrSvg = '';
+        }
+        sendJson(res, 200, {
+          ok: true,
+          publicBase: pairingState.publicBase,
+          tunnelLabel: pairingState.tunnelLabel,
+          localUrl,
+          mobileUrl,
+          qrSvg,
+          updatedAt: pairingState.updatedAt
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/pairing') {
+        const body = await readJsonBody(req);
+        const publicBase = typeof body.publicBase === 'string' ? body.publicBase.trim().replace(/\/+$/, '') : null;
+        const tunnelLabel = typeof body.tunnelLabel === 'string' ? body.tunnelLabel.trim() : '';
+        pairingState = {
+          publicBase: publicBase || null,
+          tunnelLabel,
+          updatedAt: Date.now()
+        };
+        sendJson(res, 200, { ok: true, pairing: pairingState });
+        return;
+      }
+
       if (method === 'POST' && pathname === '/api/screen/window') {
         const body = await readJsonBody(req);
         const actionRaw = typeof body.action === 'string' ? body.action : '';
-        if (!['tile_ai', 'focus_antigravity', 'focus_codex', 'hide_qr', 'focus_window'].includes(actionRaw)) {
+        if (!['tile_ai', 'focus_antigravity', 'focus_codex', 'focus_workbench', 'hide_qr', 'focus_window'].includes(actionRaw)) {
           sendJson(res, 400, { ok: false, error: 'Invalid window action' });
           return;
         }
         const hwnd = typeof body.hwnd === 'number' ? body.hwnd : undefined;
         try {
           const result = await controlDesktopWindow({
-            action: actionRaw as 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'hide_qr' | 'focus_window',
+            action: actionRaw as 'tile_ai' | 'focus_antigravity' | 'focus_codex' | 'focus_workbench' | 'hide_qr' | 'focus_window',
             hwnd,
             pythonPath: config.pythonPath
           });
@@ -444,6 +496,46 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        if (method === 'GET' && sub === '/journal') {
+          const journal = readProjectJournal(room);
+          sendJson(res, 200, {
+            ok: true,
+            exists: journal.exists,
+            inProject: journal.paths.inProject,
+            worklogPath: journal.paths.worklogPath,
+            latestContextPath: journal.paths.latestContextPath,
+            content: journal.content,
+            codexThreadId: room.codexThreadId,
+            agyConversationId: room.agyConversationId
+          });
+          return;
+        }
+
+        if (method === 'POST' && sub === '/cwd') {
+          const body = await readJsonBody(req);
+          const nextCwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
+          if (!nextCwd) {
+            sendJson(res, 400, { ok: false, error: 'cwd is required' });
+            return;
+          }
+          if (!isPathAllowed(nextCwd, config.allowedRoots)) {
+            sendJson(res, 403, { ok: false, error: 'cwd is outside allowedRoots' });
+            return;
+          }
+          if (!fs.existsSync(nextCwd) || !fs.statSync(nextCwd).isDirectory()) {
+            sendJson(res, 400, { ok: false, error: `Directory does not exist: ${nextCwd}` });
+            return;
+          }
+          const resolved = path.resolve(nextCwd);
+          const updatedRoom = store.updateRoom(roomId, { cwd: resolved });
+          store.flushSync();
+          if (updatedRoom) {
+            broadcast({ type: 'room_updated', roomId, payload: updatedRoom, ts: Date.now() });
+          }
+          sendJson(res, 200, { ok: true, room: updatedRoom });
+          return;
+        }
+
         if (method === 'POST' && sub === '/send') {
           const body = await readJsonBody(req);
           const prompt = typeof body.prompt === 'string' ? body.prompt : '';
@@ -569,8 +661,10 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   wsClients.add(ws);
+  const wsUrl = new URL(req.url || '/ws', `http://${config.host}:${config.port}`);
+  const clientKind = wsUrl.searchParams.get('client') || 'unknown';
   ws.send(
     JSON.stringify({
       type: 'connected',
@@ -581,6 +675,14 @@ wss.on('connection', (ws) => {
       ts: Date.now()
     } satisfies WsEvent)
   );
+
+  if (clientKind === 'mobile') {
+    broadcast({
+      type: 'client_connected',
+      payload: { client: 'mobile' },
+      ts: Date.now()
+    });
+  }
 
   const pingInterval = setInterval(() => {
     if (ws.readyState === WebSocket.OPEN) {

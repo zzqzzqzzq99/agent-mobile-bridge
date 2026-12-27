@@ -37,25 +37,107 @@ function cleanUserPrompt(raw: string): string {
     .trim();
 }
 
-function detectWorkspacePathFromText(text: string): string | null {
-  const matches = text.match(/([A-Za-z]:\\[A-Za-z0-9_\u4e00-\u9fa5.\-/\\]+)/g);
-  if (!matches) return null;
-  for (const m of matches) {
+function isBareDriveRoot(dirPath: string): boolean {
+  const resolved = path.resolve(dirPath);
+  const parsed = path.parse(resolved);
+  return resolved.toLowerCase() === parsed.root.toLowerCase();
+}
+
+function isIgnoredSystemPath(dirPath: string): boolean {
+  const low = dirPath.toLowerCase().replace(/\//g, '\\');
+  return (
+    low.includes('\\.gemini\\') ||
+    low.endsWith('\\.gemini') ||
+    low.includes('\\appdata\\') ||
+    low.includes('\\windows\\') ||
+    low.includes('\\program files') ||
+    low.includes('\\programdata\\')
+  );
+}
+
+function resolveGitRepoRoot(dirPath: string): string | null {
+  let cur = path.resolve(dirPath);
+  for (let i = 0; i < 8; i++) {
+    if (isBareDriveRoot(cur)) break;
     try {
-      const cleaned = m.replace(/[),.;:`'"\]}]+$/, '');
-      if (cleaned.length < 4) continue;
-      if (fs.existsSync(cleaned) && fs.statSync(cleaned).isDirectory()) {
-        return cleaned;
-      }
-      const parent = path.dirname(cleaned);
-      if (parent && parent.length > 3 && fs.existsSync(parent) && fs.statSync(parent).isDirectory()) {
-        return parent;
+      if (fs.existsSync(path.join(cur, '.git'))) {
+        return cur;
       }
     } catch {
-      // ignore
+      return null;
     }
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
   }
   return null;
+}
+
+function extractPathCandidates(text: string): string[] {
+  const candidates: string[] = [];
+  if (!text) return candidates;
+
+  // 1) file:///D:/path/to/file or file:///D:/path/to/dir#L1-L2
+  const fileUrlRe = /file:\/\/\/([A-Za-z]:\/[^\s)"'<>#?]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = fileUrlRe.exec(text)) !== null) {
+    try {
+      const decoded = decodeURIComponent(m[1]).replace(/\//g, '\\');
+      candidates.push(decoded);
+    } catch {
+      candidates.push(m[1].replace(/\//g, '\\'));
+    }
+  }
+
+  // 2) Windows absolute paths: D:\folder\sub
+  const winPathRe = /([A-Za-z]:\\[A-Za-z0-9_\u4e00-\u9fa5.\-\\/ ]+?)(?=[),.;:`'"\]}\r\n]|$)/g;
+  while ((m = winPathRe.exec(text)) !== null) {
+    candidates.push(m[1].trim());
+  }
+
+  return candidates;
+}
+
+function detectWorkspacePathFromTurns(turns: ParsedTranscriptTurn[]): string | null {
+  let fallbackDir: string | null = null;
+
+  // Prefer the most recent turns because early prompts often describe ideas before creating the project folder
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    const candidates = extractPathCandidates(turn.content);
+    for (const raw of candidates) {
+      const cleaned = raw.replace(/[),.;:`'"\]}\\ ]+$/, '');
+      if (cleaned.length < 4) continue;
+
+      let candidateDir: string | null = null;
+      try {
+        if (fs.existsSync(cleaned)) {
+          candidateDir = fs.statSync(cleaned).isDirectory() ? cleaned : path.dirname(cleaned);
+        } else {
+          const parent = path.dirname(cleaned);
+          if (parent && parent.length > 3 && fs.existsSync(parent) && fs.statSync(parent).isDirectory()) {
+            candidateDir = parent;
+          }
+        }
+      } catch {
+        continue;
+      }
+
+      if (!candidateDir) continue;
+      const resolved = path.resolve(candidateDir);
+      if (isBareDriveRoot(resolved) || isIgnoredSystemPath(resolved)) continue;
+
+      const gitRoot = resolveGitRepoRoot(resolved);
+      if (gitRoot && !isIgnoredSystemPath(gitRoot)) {
+        return gitRoot;
+      }
+      if (!fallbackDir) {
+        fallbackDir = resolved;
+      }
+    }
+  }
+
+  return fallbackDir;
 }
 
 interface ParsedTranscriptTurn {
@@ -140,10 +222,7 @@ function scanAntigravityDesktopSessions(limit = 20): RecentSessionSummary[] {
       const titleSource = firstUser?.content || lastTurn.content;
       const title = titleSource.replace(/\s+/g, ' ').slice(0, 65) || 'Antigravity 桌面会话';
       const preview = lastTurn.content.replace(/\s+/g, ' ').slice(0, 140);
-      const cwd =
-        detectWorkspacePathFromText(firstUser?.content || '') ||
-        detectWorkspacePathFromText(lastTurn.content) ||
-        null;
+      const cwd = detectWorkspacePathFromTurns(turns);
 
       results.push({
         id: item.id,
@@ -180,7 +259,7 @@ export function readAntigravityBrainMessages(conversationId: string, roomId: str
   const turns = parseTranscriptTurns(transcriptPath);
   const firstUser = turns.find((t) => t.role === 'user');
   const title = (firstUser?.content || 'Antigravity 桌面会话').replace(/\s+/g, ' ').slice(0, 48);
-  const cwd = firstUser ? detectWorkspacePathFromText(firstUser.content) : null;
+  const cwd = detectWorkspacePathFromTurns(turns);
   const recent = turns.slice(-40);
 
   const messages: Array<Omit<ChatMessage, 'id' | 'createdAt' | 'updatedAt'>> = recent.map((t) => ({

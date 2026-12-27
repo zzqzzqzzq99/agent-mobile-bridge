@@ -1,5 +1,6 @@
 import type { AgyAdapter } from './adapters/agyAdapter.js';
 import type { CodexAdapter } from './adapters/codexAdapter.js';
+import { recordTurnToProjectJournal } from './projectJournal.js';
 import type { Store } from './store.js';
 import type { ActiveRun, AgentId, ChatMessage, CollabMode, ToolEvent, WsEvent } from './types.js';
 import { getHandoffGitSnippet, withWorkspaceLock } from './workspace.js';
@@ -141,6 +142,7 @@ export class Orchestrator {
       cwd: room.cwd,
       agent: target,
       prompt: effectivePrompt,
+      journalPrompt: cleanPrompt,
       readOnly: params.readOnly,
       meta: params.meta
     });
@@ -153,6 +155,7 @@ export class Orchestrator {
     cwd: string;
     agent: AgentId;
     prompt: string;
+    journalPrompt?: string;
     readOnly?: boolean;
     meta?: ChatMessage['meta'];
   }): Promise<ChatMessage> {
@@ -261,6 +264,15 @@ export class Orchestrator {
             payload: finalMsg,
             ts: Date.now()
           });
+          const refreshedRoom = this.store.getRoom(params.roomId);
+          if (refreshedRoom) {
+            void recordTurnToProjectJournal({
+              room: refreshedRoom,
+              userPrompt: params.journalPrompt ?? params.prompt,
+              assistantMsg: finalMsg,
+              recentMessages: this.store.getMessages(params.roomId)
+            });
+          }
           return finalMsg;
         } else {
           const result = await this.agy.runTurn({
@@ -297,6 +309,15 @@ export class Orchestrator {
             payload: finalMsg,
             ts: Date.now()
           });
+          const refreshedRoom = this.store.getRoom(params.roomId);
+          if (refreshedRoom) {
+            void recordTurnToProjectJournal({
+              room: refreshedRoom,
+              userPrompt: params.journalPrompt ?? params.prompt,
+              assistantMsg: finalMsg,
+              recentMessages: this.store.getMessages(params.roomId)
+            });
+          }
           return finalMsg;
         }
       } catch (err) {
@@ -377,6 +398,7 @@ export class Orchestrator {
       cwd: room.cwd,
       agent: params.targetAgent,
       prompt: handoffPrompt,
+      journalPrompt: `[转交自 ${sourceLabel}] ${instruction}`,
       meta: { fromAgent, toAgent: params.targetAgent, collabMode: params.collabMode }
     });
 

@@ -11,7 +11,10 @@
   - `实现 → 审查`：Codex 完成改动 → 自动交接给 Antigravity 审查 diff 和潜在问题
   - `双模对比`：两者只读并行分析同一问题，方便对比方案
 - **电脑近期工作同步**：侧边栏直接列出 Codex 桌面端历史会话（通过 `thread/resume` 原生续聊）以及 Antigravity 桌面端 / CLI 近期进度（导入对话记录，一键继续或转交）
-- **可折叠电脑监控小屏 + 远程切窗**：顶部一键展开轻量 JPEG 快照小屏，支持主屏幕或单独锁定 Antigravity / Codex 窗口，内置「双AI并排 / Antigravity置顶 / Codex置顶 / 收起扫码页」快捷按钮，3 秒自动刷新、点击全屏双指放大，收起后零流量
+- **电脑端实时同步工作台 + 自动收起扫码**：启动器在电脑浏览器直接打开本地实时工作台（首屏弹出高清二维码，手机连上或发指令后自动收起），手机每发一条指令，电脑端自动切换到当前房间、展开完整思维链并逐字同步输出
+- **原项目内自动沉淀思维链与上下文**：每轮对话完成后自动写入当前项目的 `.agent-bridge/worklog.md` 与 `latest-context.md`（包含用户指令、完整思维链、工具命令与 Git 改动，自动写入本地 `.git/info/exclude` 不污染 Git 提交），回到电脑后任意桌面 AI 或编辑器打开项目即可完整回溯；同时支持 `agy server` 共享 CLI 会话与一键复制终端接管命令
+- **精准识别项目目录**：导入 Antigravity 桌面会话时自动扫描近期对话路径并定位至 Git 仓库根目录，也支持在房间内随时切换项目目录
+- **可折叠电脑监控小屏 + 远程切窗**：顶部一键展开轻量 JPEG 快照小屏，支持主屏幕或单独锁定 Antigravity / Codex 窗口，内置「实时工作台 / 双AI并排 / Antigravity置顶 / Codex置顶 / 收起扫码页」快捷按钮，3 秒自动刷新、点击全屏双指放大，收起后零流量
 - **远程审批 & Git Diff**：Codex 请求执行命令或修改文件时，手机端弹出「允许一次 / 本会话允许 / 拒绝」卡片并震动提醒；右上角一键查看 `git status` 与彩色 `git diff`
 - **原生 Android App（Capacitor 6）**：内置摄像头扫码器，独立 App 切屏不丢，域名变化时点顶部「扫码重连」1 秒更新
 - **零 VPN 冲突公网穿透**：优先走 **Cloudflare Tunnel**；当临时域名触发 429 限流时自动回退至 Windows 内置 OpenSSH **`serveo.net` HTTPS 隧道**
@@ -55,7 +58,7 @@ npm run build
 - 自动建立公网加密隧道并在浏览器弹出**高清白底 SVG 二维码页面**（可加 `-Tunnel serveo` 或 `-Tunnel cloudflare` 手动指定通道）
 
 ### 4. 连接 Android 手机
-- **推荐（原生 App）**：前往 GitHub [Releases](../../releases) 下载最新 `agent-mobile-bridge-v0.2.0.apk` 安装，打开 App 点 **「扫码连接电脑」** 扫一下浏览器弹出的二维码即可。
+- **推荐（原生 App）**：前往 GitHub [Releases](../../releases) 下载最新 `agent-mobile-bridge-v0.3.0.apk` 安装，打开 App 点 **「扫码连接电脑」** 扫一下浏览器弹出的二维码即可。
 - **免安装（PWA）**：直接用 Android Chrome / Edge 扫码打开 → 菜单选「添加到主屏幕」。
 
 > 注：若使用 `serveo.net` 备用通道且手机浏览器首次出现安全提示页，点击继续即可。使用「监控小屏」时需保持电脑**未锁屏**（可以关显示器息屏）。

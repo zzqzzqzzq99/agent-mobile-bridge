@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Menu, GitBranch, Wifi, WifiOff, Bell, QrCode, Monitor } from 'lucide-react';
+import { Menu, GitBranch, Wifi, WifiOff, Bell, QrCode, Monitor, BookOpen, FolderOpen } from 'lucide-react';
 import {
   ApiError,
   api,
   clearStoredToken,
   createBridgeWebSocket,
-  hasValidConnectionConfig
+  hasValidConnectionConfig,
+  isNativeApp
 } from './api';
 import { ApprovalCard } from './components/ApprovalCard';
 import { Composer, type ComposerMode } from './components/Composer';
+import { DesktopPairModal } from './components/DesktopPairModal';
 import { GitModal } from './components/GitModal';
+import { JournalModal } from './components/JournalModal';
 import { LoginGate } from './components/LoginGate';
 import { MessageList } from './components/MessageList';
 import { RoomDrawer } from './components/RoomDrawer';
@@ -44,7 +47,31 @@ function mergeTool(list: ToolEvent[], tool: ToolEvent): ToolEvent[] {
   return next;
 }
 
+function detectDesktopLiveMode(): { isDesktop: boolean; openPairInitially: boolean } {
+  try {
+    if (isNativeApp()) return { isDesktop: false, openPairInitially: false };
+    const url = new URL(window.location.href);
+    const desktopParam = url.searchParams.get('desktop') === '1';
+    const pairParam = url.searchParams.get('pair') === '1';
+    const host = window.location.hostname;
+    const isLocalHost = host === '127.0.0.1' || host === 'localhost';
+    if (pairParam) {
+      url.searchParams.delete('pair');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    }
+    return {
+      isDesktop: desktopParam || isLocalHost,
+      openPairInitially: pairParam
+    };
+  } catch {
+    return { isDesktop: false, openPairInitially: false };
+  }
+}
+
 export const App: React.FC = () => {
+  const initialDesktop = useRef(detectDesktopLiveMode()).current;
+  const isDesktopLive = initialDesktop.isDesktop;
+
   const [hasToken, setHasToken] = useState<boolean>(() => hasValidConnectionConfig());
   const [showConnectGate, setShowConnectGate] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string>('');
@@ -59,6 +86,8 @@ export const App: React.FC = () => {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [pairOpen, setPairOpen] = useState<boolean>(() => initialDesktop.openPairInitially);
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode>('codex');
   const [collabPreset, setCollabPreset] = useState<CollabMode>('plan_build');
@@ -148,6 +177,7 @@ export const App: React.FC = () => {
     if (!hasToken) return;
 
     const cleanup = createBridgeWebSocket({
+      clientKind: isDesktopLive ? 'desktop' : 'mobile',
       onStateChange: (state) => {
         setWsState(state);
         if (state === 'unauthorized') {
@@ -162,6 +192,13 @@ export const App: React.FC = () => {
         if (evt.type === 'connected') {
           const payload = evt.payload as { pendingApprovals?: PendingApproval[] };
           if (payload.pendingApprovals) setPendingApprovals(payload.pendingApprovals);
+          return;
+        }
+
+        if (evt.type === 'client_connected') {
+          if (isDesktopLive) {
+            setPairOpen(false);
+          }
           return;
         }
 
@@ -200,7 +237,22 @@ export const App: React.FC = () => {
           return;
         }
 
-        if (evt.roomId !== activeRoomIdRef.current) return;
+        if (evt.roomId && evt.roomId !== activeRoomIdRef.current) {
+          // In desktop live mode, automatically follow whichever room the phone is actively working in
+          if (
+            isDesktopLive &&
+            (evt.type === 'message_created' || evt.type === 'stream_delta' || evt.type === 'thinking_delta')
+          ) {
+            setPairOpen(false);
+            setActiveRoomId(evt.roomId);
+            localStorage.setItem('amb_active_room', evt.roomId);
+          }
+          return;
+        }
+
+        if (isDesktopLive && evt.type === 'message_created') {
+          setPairOpen(false);
+        }
 
         if (evt.type === 'runs_updated') {
           setActiveRuns(evt.payload as ActiveRun[]);
@@ -353,14 +405,35 @@ export const App: React.FC = () => {
               <Bell size={18} />
             </button>
           )}
+          {isDesktopLive && (
+            <button
+              className={`icon-btn ${pairOpen ? 'active-toggle' : ''}`}
+              onClick={() => setPairOpen(true)}
+              aria-label="手机扫码连接"
+              title="显示手机扫码二维码"
+            >
+              <QrCode size={18} />
+            </button>
+          )}
           <button
-            className={`icon-btn ${monitorOpen ? 'active-toggle' : ''}`}
-            onClick={() => setMonitorOpen((v) => !v)}
-            aria-label="电脑监控小屏"
-            title="电脑监控小屏"
+            className={`icon-btn ${journalOpen ? 'active-toggle' : ''}`}
+            disabled={!activeRoomId}
+            onClick={() => setJournalOpen(true)}
+            aria-label="项目思维链日志"
+            title="项目上下文与思维链日志"
           >
-            <Monitor size={18} />
+            <BookOpen size={18} />
           </button>
+          {!isDesktopLive && (
+            <button
+              className={`icon-btn ${monitorOpen ? 'active-toggle' : ''}`}
+              onClick={() => setMonitorOpen((v) => !v)}
+              aria-label="电脑监控小屏"
+              title="电脑监控小屏"
+            >
+              <Monitor size={18} />
+            </button>
+          )}
           <button
             className="icon-btn"
             disabled={!activeRoomId}
@@ -371,6 +444,17 @@ export const App: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {activeRoom && (
+        <div className="project-context-bar" onClick={() => setJournalOpen(true)}>
+          <FolderOpen size={13} className="project-ctx-icon" />
+          <span className="project-ctx-path" title={activeRoom.cwd}>
+            {activeRoom.cwd}
+          </span>
+          {isDesktopLive && <span className="desktop-sync-badge">电脑实时同步</span>}
+          <span className="project-ctx-link">思维链日志 ›</span>
+        </div>
+      )}
 
       {wsState === 'reconnecting' && (
         <div className="reconnect-banner">
@@ -386,6 +470,7 @@ export const App: React.FC = () => {
       <main className="chat-scroll">
         <MessageList
           messages={messages}
+          defaultThinkingOpen={isDesktopLive}
           onHandoff={handleHandoff}
           onQuickPrompt={(p) => void handleSend(p)}
         />
@@ -430,6 +515,15 @@ export const App: React.FC = () => {
       />
 
       <GitModal open={gitOpen} roomId={activeRoomId} onClose={() => setGitOpen(false)} />
+      <JournalModal
+        open={journalOpen}
+        room={activeRoom}
+        onClose={() => setJournalOpen(false)}
+        onRoomUpdated={(updated) => {
+          setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+        }}
+      />
+      <DesktopPairModal open={pairOpen} onClose={() => setPairOpen(false)} />
     </div>
   );
 };
