@@ -130,7 +130,7 @@ async function main(): Promise<void> {
       <div class="qr-box">${svg}</div>
       <div class="url-box">${safeUrl}</div>
       <button id="copyBtn" type="button">复制连接地址</button>
-      <div class="tip">若首次打开 Serveo 页面出现安全提示，点击「继续」即可。<br />关闭启动器黑框后本页链接会自动失效。</div>
+      <div class="tip">只要电脑与启动器黑框保持开启，本页二维码与链接持续有效（手机息屏后会自动重连）。<br />可复制地址或截图保存到手机备用；首次打开 Serveo 若出现安全提示，点击「继续」即可。<br />关闭启动器黑框后本页链接会自动失效。</div>
     </div>
     <script>
       const targetUrl = ${jsUrl};

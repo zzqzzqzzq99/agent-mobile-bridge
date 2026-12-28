@@ -6,7 +6,8 @@ import {
   clearStoredToken,
   createBridgeWebSocket,
   hasValidConnectionConfig,
-  isNativeApp
+  isNativeApp,
+  type BridgeWsController
 } from './api';
 import { ApprovalCard } from './components/ApprovalCard';
 import { ArenaCard } from './components/ArenaCard';
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const activeRoomIdRef = useRef<string | null>(activeRoomId);
+  const wsControlRef = useRef<BridgeWsController | null>(null);
   activeRoomIdRef.current = activeRoomId;
 
   const scrollToBottom = useCallback(() => {
@@ -188,7 +190,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!hasToken) return;
 
-    const cleanup = createBridgeWebSocket({
+    const controller = createBridgeWebSocket({
       clientKind: isDesktopLive ? 'desktop' : 'mobile',
       onStateChange: (state) => {
         setWsState(state);
@@ -196,11 +198,17 @@ export const App: React.FC = () => {
           clearStoredToken();
           setAuthError('WebSocket 鉴权失败，请重新输入访问密钥。');
           setHasToken(false);
-        } else if (state === 'connected' && activeRoomIdRef.current) {
-          void loadRoom(activeRoomIdRef.current);
+        } else if (state === 'connected') {
+          void refreshStatusAndRooms();
+          if (activeRoomIdRef.current) {
+            void loadRoom(activeRoomIdRef.current);
+          }
         }
       },
       onEvent: (evt: WsEvent) => {
+        if (evt.type === 'pong') {
+          return;
+        }
         if (evt.type === 'connected') {
           const payload = evt.payload as { pendingApprovals?: PendingApproval[] };
           if (payload.pendingApprovals) setPendingApprovals(payload.pendingApprovals);
@@ -332,8 +340,12 @@ export const App: React.FC = () => {
       }
     });
 
-    return cleanup;
-  }, [hasToken, loadRoom, notifyUser, scrollToBottom]);
+    wsControlRef.current = controller;
+    return () => {
+      wsControlRef.current = null;
+      controller.close();
+    };
+  }, [hasToken, loadRoom, notifyUser, refreshStatusAndRooms, scrollToBottom]);
 
   if (!hasToken || showConnectGate) {
     return (
@@ -487,10 +499,18 @@ export const App: React.FC = () => {
 
       {wsState === 'reconnecting' && (
         <div className="reconnect-banner">
-          <span>正在连接电脑端…（如重启了电脑桥接器，请重新扫码）</span>
-          <button className="reconnect-btn" onClick={() => setShowConnectGate(true)}>
-            <QrCode size={13} /> 扫码重连
-          </button>
+          <span>连接暂时中断，正在自动重连…</span>
+          <div className="reconnect-actions">
+            <button
+              className="reconnect-retry-btn"
+              onClick={() => wsControlRef.current?.reconnectNow()}
+            >
+              立即重连
+            </button>
+            <button className="reconnect-btn" onClick={() => setShowConnectGate(true)}>
+              <QrCode size={13} /> 扫码 / 换地址
+            </button>
+          </div>
         </div>
       )}
 

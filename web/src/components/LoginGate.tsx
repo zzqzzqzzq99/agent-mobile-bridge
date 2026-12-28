@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Camera, KeyRound, Link2, ShieldCheck, ArrowLeft } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Camera, Image as ImageIcon, KeyRound, Link2, ShieldCheck, ArrowLeft } from 'lucide-react';
 import {
   getServerUrl,
   getStoredToken,
@@ -8,7 +8,7 @@ import {
   setServerUrl,
   setStoredToken
 } from '../api';
-import { QrScannerModal } from './QrScannerModal';
+import { QrScannerModal, decodeQrFromImageFile } from './QrScannerModal';
 
 interface LoginGateProps {
   error?: string;
@@ -23,6 +23,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({ error, canCancel, onCancel
   const [token, setTokenInput] = useState<string>(() => getStoredToken() || '');
   const [localError, setLocalError] = useState<string>('');
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
+  const [decodingGallery, setDecodingGallery] = useState<boolean>(false);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   const applyDecodedOrPasted = (raw: string, autoConnect: boolean) => {
     const parsed = parseConnectionInput(raw);
@@ -55,6 +57,29 @@ export const LoginGate: React.FC<LoginGateProps> = ({ error, canCancel, onCancel
     const done = applyDecodedOrPasted(decoded, true);
     if (!done) {
       setLocalError('已识别二维码，请确认地址和访问密钥后点击连接。');
+    }
+  };
+
+  const handleGalleryPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDecodingGallery(true);
+    setLocalError('');
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (!decoded) {
+        setLocalError('未在所选图片中识别到有效二维码，请确认截图完整清晰。');
+        return;
+      }
+      const done = applyDecodedOrPasted(decoded, true);
+      if (!done) {
+        setLocalError('已识别二维码，请确认地址和访问密钥后点击连接。');
+      }
+    } catch {
+      setLocalError('读取所选图片失败，请换一张截图重试。');
+    } finally {
+      setDecodingGallery(false);
     }
   };
 
@@ -101,6 +126,22 @@ export const LoginGate: React.FC<LoginGateProps> = ({ error, canCancel, onCancel
           <Camera size={18} /> 扫码连接电脑
         </button>
 
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={(e) => void handleGalleryPick(e)}
+        />
+        <button
+          type="button"
+          className="btn-secondary btn-gallery-scan"
+          disabled={decodingGallery}
+          onClick={() => galleryInputRef.current?.click()}
+        >
+          <ImageIcon size={16} /> {decodingGallery ? '正在识别截图…' : '从相册选二维码截图'}
+        </button>
+
         <div className="login-divider">
           <span>或手动粘贴链接 / 密钥</span>
         </div>
@@ -143,7 +184,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ error, canCancel, onCancel
         </form>
 
         <p className="login-hint">
-          出门前双击电脑端 <code>启动手机远程桥接.bat</code>，打开本 App 扫一下浏览器弹出的二维码即可随时切换使用，不怕切屏丢失。
+          只要电脑开着且 <code>启动手机远程桥接.bat</code> 窗口保持运行，二维码与连接地址持续有效；手机息屏后会自动重连，也可以把二维码截图或复制的链接存到手机出门随时复用。
         </p>
       </div>
 

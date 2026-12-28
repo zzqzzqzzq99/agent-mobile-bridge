@@ -705,6 +705,7 @@ server.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', (ws, req) => {
   wsClients.add(ws);
+  let isAlive = true;
   const wsUrl = new URL(req.url || '/ws', `http://${config.host}:${config.port}`);
   const clientKind = wsUrl.searchParams.get('client') || 'unknown';
   ws.send(
@@ -726,8 +727,31 @@ wss.on('connection', (ws, req) => {
     });
   }
 
+  ws.on('pong', () => {
+    isAlive = true;
+  });
+
+  ws.on('message', (raw) => {
+    isAlive = true;
+    try {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      const parsed = JSON.parse(text) as { type?: unknown };
+      if (parsed?.type === 'ping' && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'pong', payload: null, ts: Date.now() } satisfies WsEvent));
+      }
+    } catch {
+      // ignore malformed client messages
+    }
+  });
+
   const pingInterval = setInterval(() => {
+    if (!isAlive) {
+      clearInterval(pingInterval);
+      ws.terminate();
+      return;
+    }
     if (ws.readyState === WebSocket.OPEN) {
+      isAlive = false;
       ws.ping();
     }
   }, 25000);

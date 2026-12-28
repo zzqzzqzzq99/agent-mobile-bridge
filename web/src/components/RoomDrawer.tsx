@@ -10,11 +10,12 @@ import {
   RefreshCw,
   Cpu,
   QrCode,
+  Copy,
   History,
   Sparkles,
   Loader2
 } from 'lucide-react';
-import { api, getServerUrl } from '../api';
+import { api, getFullConnectionUrl, getServerUrl } from '../api';
 import type { AgentHealth, DirEntry, RecentSessionSummary, Room } from '../types';
 
 function formatRelativeTime(ts: number): string {
@@ -70,6 +71,25 @@ export const RoomDrawer: React.FC<RoomDrawerProps> = ({
   const [loadingRecent, setLoadingRecent] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [recentError, setRecentError] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const fullConnectionUrl = getFullConnectionUrl();
+
+  const handleCopyConnectionUrl = async () => {
+    if (!fullConnectionUrl) return;
+    try {
+      await navigator.clipboard.writeText(fullConnectionUrl);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = fullConnectionUrl;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  };
 
   const loadDir = async (target?: string) => {
     setLoadingDir(true);
@@ -187,6 +207,12 @@ export const RoomDrawer: React.FC<RoomDrawerProps> = ({
             <QrCode size={15} />
             <span>扫码 / 切换电脑连接</span>
           </button>
+          {fullConnectionUrl && (
+            <button className="btn-copy-link-row" onClick={() => void handleCopyConnectionUrl()}>
+              {copiedLink ? <Check size={14} /> : <Copy size={14} />}
+              <span>{copiedLink ? '已复制连接地址' : '复制当前连接地址（含密钥）'}</span>
+            </button>
+          )}
           {getServerUrl() && <div className="server-url-hint">{getServerUrl()}</div>}
         </div>
 

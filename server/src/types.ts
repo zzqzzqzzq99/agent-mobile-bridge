@@ -142,7 +142,8 @@ export interface WsEvent {
     | 'runs_updated'
     | 'arena_updated'
     | 'status_update'
-    | 'client_connected';
+    | 'client_connected'
+    | 'pong';
   roomId?: string;
   payload: unknown;
   ts: number;

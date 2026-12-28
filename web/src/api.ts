@@ -87,6 +87,13 @@ export function getStoredToken(): string | null {
   }
 }
 
+export function getFullConnectionUrl(): string {
+  const token = getStoredToken();
+  if (!token) return '';
+  const base = getServerUrl() || window.location.origin;
+  return `${base}/?token=${encodeURIComponent(token)}`;
+}
+
 export function setStoredToken(token: string): void {
   localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
 }
@@ -344,15 +351,87 @@ export const api = {
   }
 };
 
+export interface BridgeWsController {
+  close: () => void;
+  reconnectNow: () => void;
+}
+
 export function createBridgeWebSocket(handlers: {
   clientKind?: 'mobile' | 'desktop';
   onEvent: (event: WsEvent) => void;
   onStateChange: (state: 'connected' | 'reconnecting' | 'unauthorized') => void;
-}): () => void {
+}): BridgeWsController {
   let disposed = false;
   let ws: WebSocket | null = null;
   let retryTimer: number | null = null;
+  let heartbeatTimer: number | null = null;
+  let pongTimer: number | null = null;
+  let lastActivityAt = Date.now();
   let attempt = 0;
+
+  const clearTimers = () => {
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (heartbeatTimer !== null) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (pongTimer !== null) {
+      window.clearTimeout(pongTimer);
+      pongTimer = null;
+    }
+  };
+
+  const clearPongTimer = () => {
+    if (pongTimer !== null) {
+      window.clearTimeout(pongTimer);
+      pongTimer = null;
+    }
+  };
+
+  const clearHeartbeatTimer = () => {
+    if (heartbeatTimer !== null) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+
+  const forceReconnect = (resetAttempt = true) => {
+    if (disposed) return;
+    clearTimers();
+    if (resetAttempt) attempt = 0;
+    const prev = ws;
+    ws = null;
+    if (prev) {
+      try {
+        prev.close();
+      } catch {
+        // ignore
+      }
+    }
+    handlers.onStateChange('reconnecting');
+    connect();
+  };
+
+  const sendPing = (timeoutMs: number) => {
+    if (disposed || !ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+    } catch {
+      forceReconnect(true);
+      return;
+    }
+    if (pongTimer === null) {
+      pongTimer = window.setTimeout(() => {
+        pongTimer = null;
+        if (!disposed && Date.now() - lastActivityAt >= timeoutMs - 200) {
+          forceReconnect(true);
+        }
+      }, timeoutMs);
+    }
+  };
 
   const connect = () => {
     if (disposed) return;
@@ -363,20 +442,32 @@ export function createBridgeWebSocket(handlers: {
     }
 
     const url = buildWsUrl(token, handlers.clientKind || 'mobile');
+    let socket: WebSocket;
     try {
-      ws = new WebSocket(url);
+      socket = new WebSocket(url);
+      ws = socket;
     } catch {
       handlers.onStateChange('reconnecting');
       retryTimer = window.setTimeout(connect, 2500);
       return;
     }
 
-    ws.onopen = () => {
+    socket.onopen = () => {
+      if (disposed || ws !== socket) return;
       attempt = 0;
+      lastActivityAt = Date.now();
+      clearPongTimer();
+      clearHeartbeatTimer();
+      heartbeatTimer = window.setInterval(() => {
+        sendPing(8000);
+      }, 15000);
       handlers.onStateChange('connected');
     };
 
-    ws.onmessage = (evt) => {
+    socket.onmessage = (evt) => {
+      if (disposed || ws !== socket) return;
+      lastActivityAt = Date.now();
+      clearPongTimer();
       try {
         const parsed = JSON.parse(String(evt.data)) as WsEvent;
         handlers.onEvent(parsed);
@@ -385,12 +476,15 @@ export function createBridgeWebSocket(handlers: {
       }
     };
 
-    ws.onerror = () => {
+    socket.onerror = () => {
       // handled by onclose
     };
 
-    ws.onclose = (evt) => {
-      if (disposed) return;
+    socket.onclose = (evt) => {
+      if (disposed || ws !== socket) return;
+      ws = null;
+      clearHeartbeatTimer();
+      clearPongTimer();
       if (evt.code === 1008) {
         handlers.onStateChange('unauthorized');
         return;
@@ -402,16 +496,43 @@ export function createBridgeWebSocket(handlers: {
     };
   };
 
+  const handleWake = () => {
+    if (disposed) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      forceReconnect(true);
+      return;
+    }
+    sendPing(3500);
+  };
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      handleWake();
+    }
+  };
+
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('focus', handleWake);
+  window.addEventListener('online', handleWake);
+
   connect();
 
-  return () => {
-    disposed = true;
-    if (retryTimer !== null) window.clearTimeout(retryTimer);
-    if (ws) {
-      try {
-        ws.close();
-      } catch {
-        // ignore
+  return {
+    reconnectNow: () => forceReconnect(true),
+    close: () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWake);
+      window.removeEventListener('online', handleWake);
+      clearTimers();
+      const prev = ws;
+      ws = null;
+      if (prev) {
+        try {
+          prev.close();
+        } catch {
+          // ignore
+        }
       }
     }
   };
