@@ -2,6 +2,7 @@ import type {
   ActiveRun,
   AgentHealth,
   AgentId,
+  ArenaRun,
   ChatMessage,
   CollabMode,
   DirEntry,
@@ -196,9 +197,21 @@ export const api = {
       ok: boolean;
       room: Room;
       messages: ChatMessage[];
+      arenas?: ArenaRun[];
       activeRuns: ActiveRun[];
       pendingApprovals: PendingApproval[];
     }>(`/api/rooms/${encodeURIComponent(roomId)}/messages`),
+
+  applyArena: (arenaId: string, winner: AgentId) =>
+    request<{ ok: boolean; arena: ArenaRun }>(`/api/arenas/${encodeURIComponent(arenaId)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ winner })
+    }),
+
+  discardArena: (arenaId: string) =>
+    request<{ ok: boolean; arena: ArenaRun }>(`/api/arenas/${encodeURIComponent(arenaId)}/discard`, {
+      method: 'POST'
+    }),
 
   getGit: (roomId: string) =>
     request<GitSummary & { ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/git`),

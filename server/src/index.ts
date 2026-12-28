@@ -494,9 +494,15 @@ const server = http.createServer(async (req, res) => {
             ok: true,
             room,
             messages: store.getMessages(roomId),
+            arenas: store.listArenas(roomId),
             activeRuns: orchestrator.getActiveRuns(roomId),
             pendingApprovals: codex.getPendingApprovals(roomId)
           });
+          return;
+        }
+
+        if (method === 'GET' && sub === '/arenas') {
+          sendJson(res, 200, { ok: true, arenas: store.listArenas(roomId) });
           return;
         }
 
@@ -600,7 +606,7 @@ const server = http.createServer(async (req, res) => {
           const body = await readJsonBody(req);
           const modeRaw = typeof body.mode === 'string' ? body.mode : '';
           const prompt = typeof body.prompt === 'string' ? body.prompt : '';
-          if (!['plan_build', 'build_review', 'compare'].includes(modeRaw)) {
+          if (!['plan_build', 'build_review', 'compare', 'auto_review_loop', 'worktree_arena'].includes(modeRaw)) {
             sendJson(res, 400, { ok: false, error: 'Invalid collab mode' });
             return;
           }
@@ -628,6 +634,26 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 200, { ok: true, ...resStop });
           return;
         }
+      }
+
+      const arenaMatch = pathname.match(/^\/api\/arenas\/([^/]+)\/(apply|discard)$/);
+      if (arenaMatch && method === 'POST') {
+        const arenaId = decodeURIComponent(arenaMatch[1]);
+        const op = arenaMatch[2];
+        try {
+          if (op === 'apply') {
+            const body = await readJsonBody(req);
+            const winner: AgentId = body.winner === 'antigravity' ? 'antigravity' : 'codex';
+            const arena = await orchestrator.applyArena(arenaId, winner);
+            sendJson(res, 200, { ok: true, arena });
+          } else {
+            const arena = await orchestrator.discardArena(arenaId);
+            sendJson(res, 200, { ok: true, arena });
+          }
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
       }
 
       const approvalMatch = pathname.match(/^\/api\/approvals\/([^/]+)$/);

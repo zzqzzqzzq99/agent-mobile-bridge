@@ -9,6 +9,7 @@ import {
   isNativeApp
 } from './api';
 import { ApprovalCard } from './components/ApprovalCard';
+import { ArenaCard } from './components/ArenaCard';
 import { Composer, type ComposerMode } from './components/Composer';
 import { DesktopPairModal } from './components/DesktopPairModal';
 import { GitModal } from './components/GitModal';
@@ -21,6 +22,7 @@ import type {
   ActiveRun,
   AgentHealth,
   AgentId,
+  ArenaRun,
   ChatMessage,
   CollabMode,
   PendingApproval,
@@ -82,6 +84,7 @@ export const App: React.FC = () => {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(() => localStorage.getItem('amb_active_room'));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [arenas, setArenas] = useState<ArenaRun[]>([]);
   const [activeRuns, setActiveRuns] = useState<ActiveRun[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
 
@@ -142,6 +145,7 @@ export const App: React.FC = () => {
       const res = await api.getRoomMessages(roomId);
       if (activeRoomIdRef.current !== roomId) return;
       setMessages(res.messages);
+      setArenas(res.arenas || []);
       setActiveRuns(res.activeRuns);
       setComposerMode((prev) => (prev === 'collab' ? prev : res.room.defaultAgent));
       scrollToBottom();
@@ -264,6 +268,19 @@ export const App: React.FC = () => {
 
         if (evt.type === 'runs_updated') {
           setActiveRuns(evt.payload as ActiveRun[]);
+          return;
+        }
+
+        if (evt.type === 'arena_updated') {
+          const updatedArena = evt.payload as ArenaRun;
+          setArenas((prev) => {
+            const exists = prev.some((a) => a.id === updatedArena.id);
+            const next = exists
+              ? prev.map((a) => (a.id === updatedArena.id ? updatedArena : a))
+              : [updatedArena, ...prev];
+            return [...next].sort((a, b) => b.createdAt - a.createdAt);
+          });
+          scrollToBottom();
           return;
         }
 
@@ -486,6 +503,20 @@ export const App: React.FC = () => {
           onHandoff={handleHandoff}
           onQuickPrompt={(p) => void handleSend(p)}
         />
+        {arenas.map((arena) => (
+          <ArenaCard
+            key={arena.id}
+            arena={arena}
+            onApply={async (id, winner) => {
+              const res = await api.applyArena(id, winner);
+              setArenas((prev) => prev.map((a) => (a.id === id ? res.arena : a)));
+            }}
+            onDiscard={async (id) => {
+              const res = await api.discardArena(id);
+              setArenas((prev) => prev.map((a) => (a.id === id ? res.arena : a)));
+            }}
+          />
+        ))}
         {roomApprovals.map((apr) => (
           <ApprovalCard key={apr.id} approval={apr} onResolve={handleResolveApproval} />
         ))}

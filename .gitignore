@@ -1,7 +1,10 @@
 node_modules/
 dist/
 server/dist/
+server/dist-test/
+dist-test/
 web/dist/
+.agent-bridge/
 config.local.json
 data/
 logs/

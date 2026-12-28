@@ -2,7 +2,7 @@ export type AgentId = 'codex' | 'antigravity';
 export type ReasoningEffortLevel = 'default' | 'low' | 'medium' | 'high' | 'xhigh';
 export type MessageRole = 'user' | 'assistant' | 'system';
 export type MessageKind = 'chat' | 'handoff' | 'notice' | 'error';
-export type CollabMode = 'plan_build' | 'build_review' | 'compare';
+export type CollabMode = 'plan_build' | 'build_review' | 'compare' | 'auto_review_loop' | 'worktree_arena';
 export type ToolStatus = 'running' | 'completed' | 'failed' | 'declined';
 
 export interface ToolEvent {
@@ -130,6 +130,39 @@ export interface RecentSessionSummary {
   messageCount?: number;
 }
 
+export interface ArenaBranchMetrics {
+  agent: AgentId;
+  branch: string;
+  worktreePath: string;
+  status: 'running' | 'done' | 'error' | 'stopped';
+  model?: string;
+  durationMs?: number;
+  filesChanged: number;
+  insertions: number;
+  deletions: number;
+  diffStat: string;
+  diff: string;
+  summary: string;
+  error?: string;
+}
+
+export interface ArenaRun {
+  id: string;
+  roomId: string;
+  repoCwd: string;
+  baseBranch: string;
+  baseSha: string;
+  prompt: string;
+  status: 'running' | 'ready' | 'merged' | 'discarded' | 'error';
+  winner?: AgentId;
+  mergeMessage?: string;
+  error?: string;
+  codex: ArenaBranchMetrics;
+  antigravity: ArenaBranchMetrics;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface WsEvent {
   type:
     | 'connected'
@@ -145,6 +178,7 @@ export interface WsEvent {
     | 'room_updated'
     | 'room_deleted'
     | 'runs_updated'
+    | 'arena_updated'
     | 'status_update'
     | 'client_connected';
   roomId?: string;

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Send, Square, Layers, Sparkles, GitCompare, Code2, SearchCheck, Gauge } from 'lucide-react';
+import { Send, Square, Layers, Sparkles, GitCompare, Code2, SearchCheck, Gauge, Swords, Repeat2 } from 'lucide-react';
 import type { AgentId, CollabMode, ReasoningEffortLevel } from '../types';
 
 export type ComposerMode = AgentId | 'collab';
@@ -26,6 +26,8 @@ const EFFORT_CYCLE: Array<{ id: ReasoningEffortLevel; label: string }> = [
 ];
 
 const COLLAB_PRESETS: Array<{ id: CollabMode; label: string; desc: string; icon: React.ReactNode }> = [
+  { id: 'worktree_arena', label: '沙箱竞技场', desc: '独立 Git Worktree 并行实现，对比 Diff 一键合入', icon: <Swords size={14} /> },
+  { id: 'auto_review_loop', label: '自动互审闭环', desc: 'Codex 实现 ↔ Antigravity 审查（最多 2 轮自动修复）', icon: <Repeat2 size={14} /> },
   { id: 'plan_build', label: '规划 → 实现', desc: 'Antigravity 写方案，Codex 自动实施', icon: <Code2 size={14} /> },
   { id: 'build_review', label: '实现 → 审查', desc: 'Codex 改代码，Antigravity 自动 Review', icon: <SearchCheck size={14} /> },
   { id: 'compare', label: '双模对比', desc: '两者只读并行分析，同时看答案', icon: <GitCompare size={14} /> }

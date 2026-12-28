@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
-import type { AgentId, ChatMessage, Room } from './types.js';
+import type { AgentId, ArenaRun, ChatMessage, Room } from './types.js';
 
 interface PersistedData {
   rooms: Room[];
   messages: Record<string, ChatMessage[]>;
+  arenas: Record<string, ArenaRun[]>;
 }
 
 const MAX_MESSAGES_PER_ROOM = 400;
@@ -24,16 +25,17 @@ export class Store {
 
   private load(): PersistedData {
     if (!fs.existsSync(this.filePath)) {
-      return { rooms: [], messages: {} };
+      return { rooms: [], messages: {}, arenas: {} };
     }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedData>;
       return {
         rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
-        messages: parsed.messages && typeof parsed.messages === 'object' ? parsed.messages : {}
+        messages: parsed.messages && typeof parsed.messages === 'object' ? parsed.messages : {},
+        arenas: parsed.arenas && typeof parsed.arenas === 'object' ? parsed.arenas : {}
       };
     } catch {
-      return { rooms: [], messages: {} };
+      return { rooms: [], messages: {}, arenas: {} };
     }
   }
 
@@ -112,8 +114,43 @@ export class Store {
     if (idx === -1) return false;
     this.data.rooms.splice(idx, 1);
     delete this.data.messages[roomId];
+    delete this.data.arenas[roomId];
     this.flushSync();
     return true;
+  }
+
+  listArenas(roomId: string): ArenaRun[] {
+    const list = this.data.arenas[roomId];
+    return list ? [...list].sort((a, b) => b.createdAt - a.createdAt) : [];
+  }
+
+  getArena(arenaId: string): ArenaRun | null {
+    for (const list of Object.values(this.data.arenas)) {
+      const found = list.find((a) => a.id === arenaId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  saveArena(arena: ArenaRun): ArenaRun {
+    if (!this.data.arenas[arena.roomId]) {
+      this.data.arenas[arena.roomId] = [];
+    }
+    const list = this.data.arenas[arena.roomId];
+    const idx = list.findIndex((a) => a.id === arena.id);
+    if (idx >= 0) list[idx] = arena;
+    else list.push(arena);
+    this.scheduleSave();
+    return arena;
+  }
+
+  updateArena(arenaId: string, updater: (arena: ArenaRun) => void): ArenaRun | null {
+    const arena = this.getArena(arenaId);
+    if (!arena) return null;
+    updater(arena);
+    arena.updatedAt = Date.now();
+    this.scheduleSave();
+    return arena;
   }
 
   getMessages(roomId: string): ChatMessage[] {

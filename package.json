@@ -8,6 +8,7 @@
     "build:server": "npm --prefix server run build",
     "build:web": "npm --prefix web run build",
     "build": "npm run build:server && npm run build:web",
+    "test": "npm --prefix server test",
     "start": "node server/dist/index.js",
     "qr": "node server/dist/qr.js"
   }

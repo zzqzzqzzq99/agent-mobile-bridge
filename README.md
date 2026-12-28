@@ -1,69 +1,153 @@
 # Agent Mobile Bridge（双模工作台 · Codex × Antigravity）
 
-出门在外用 **Android 手机（4G/5G 互联网）** 随时操控并协同家里 Windows 电脑上的 **OpenAI Codex** 与 **Google Antigravity (`agy`)** —— 复用桌面端原有登录态与配额，无需公网 IP、无需在手机上开 VPN。
+[![CI](https://github.com/zzqzzqzzq99/agent-mobile-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/zzqzzqzzq99/agent-mobile-bridge/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/zzqzzqzzq99/agent-mobile-bridge?color=10b981)](https://github.com/zzqzzqzzq99/agent-mobile-bridge/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6.svg)](https://www.typescriptlang.org/)
+[![Android](https://img.shields.io/badge/Android-Capacitor%206%20APK-3ddc84.svg)](https://github.com/zzqzzqzzq99/agent-mobile-bridge/releases/latest)
 
-## ✨ 核心亮点
+一个本地优先、免 VPN 的**跨厂商双 AI 编码 Agent 统一控制面** —— 将 **OpenAI Codex** 与 **Google Antigravity (`agy`)** 揉进同一个工作区，支持在 **Android 原生 App** 与 **电脑实时工作台** 中平等切换、共享上下文、并行竞技与自动互审，完整复用本机原有订阅与登录态。
 
-- **单选秒切**：同一工作区随时切换 Codex 或 Antigravity（各自保留独立会话上下文），也支持输入 `@codex` / `@agy` 快捷路由
-- **无感双向增量上下文同步（`v0.4.0`）**：同一房间里直接切换 `Codex` ↔ `Antigravity`，网关会自动把另一方自上次发言以来新增的对话、工具改动与 `git status` 静默同步过去，不用手动点转交，就像切换模型一样自然
-- **模型 & 推理强度透明显示（`v0.4.0`）**：每条回复直接标注实际运行的模型名（如 `gpt-6.3-astra`）、推理强度与自动同步条数；输入栏支持一键切换推理强度（`默认 / 快 / 中 / 深 / 极深`）
-- **一键转交（Handoff）**：也保留显式「转交 Antigravity / 转交 Codex」按钮，可附带补充指令
-- **内置协同流水线**：
-  - `规划 → 实现`：Antigravity 只读分析出方案 → 自动交接给 Codex 实施
-  - `实现 → 审查`：Codex 完成改动 → 自动交接给 Antigravity 审查 diff 和潜在问题
-  - `双模对比`：两者只读并行分析同一问题，方便对比方案
-- **电脑近期工作同步**：侧边栏直接列出 Codex 桌面端历史会话（通过 `thread/resume` 原生续聊）以及 Antigravity 桌面端 / CLI 近期进度（导入对话记录，一键继续或转交）
-- **电脑端实时同步工作台 + 自动收起扫码**：启动器在电脑浏览器直接打开本地实时工作台（首屏弹出高清二维码，手机连上或发指令后自动收起），手机每发一条指令，电脑端自动切换到当前房间、展开完整思维链并逐字同步输出
-- **原项目内自动沉淀思维链与上下文**：每轮对话完成后自动写入当前项目的 `.agent-bridge/worklog.md` 与 `latest-context.md`（包含用户指令、完整思维链、工具命令与 Git 改动，自动写入本地 `.git/info/exclude` 不污染 Git 提交），回到电脑后任意桌面 AI 或编辑器打开项目即可完整回溯；同时支持 `agy server` 共享 CLI 会话与一键复制终端接管命令
-- **精准识别项目目录**：导入 Antigravity 桌面会话时自动扫描近期对话路径并定位至 Git 仓库根目录，也支持在房间内随时切换项目目录
-- **可折叠电脑监控小屏 + 远程切窗**：顶部一键展开轻量 JPEG 快照小屏，支持主屏幕或单独锁定 Antigravity / Codex 窗口，内置「实时工作台 / 双AI并排 / Antigravity置顶 / Codex置顶 / 收起扫码页」快捷按钮，3 秒自动刷新、点击全屏双指放大，收起后零流量
-- **远程审批 & Git Diff**：Codex 请求执行命令或修改文件时，手机端弹出「允许一次 / 本会话允许 / 拒绝」卡片并震动提醒；右上角一键查看 `git status` 与彩色 `git diff`
-- **原生 Android App（Capacitor 6）**：内置摄像头扫码器，独立 App 切屏不丢，域名变化时点顶部「扫码重连」1 秒更新
-- **零 VPN 冲突公网穿透**：优先走 **Cloudflare Tunnel**；当临时域名触发 429 限流时自动回退至 Windows 内置 OpenSSH **`serveo.net` HTTPS 隧道**
+---
 
-## 🏗️ 架构概览
+## ✨ 核心特性（v0.5.0）
 
-```text
-[Android App (Capacitor 6 / PWA)]
-       │  HTTPS / WSS (Bearer Token 鉴权 + 断线重连)
-       ▼
-[公网加密隧道：Cloudflare Tunnel / Serveo SSH 自动回退]
-       │
-       ▼
-[Windows 本地编排网关 (Node.js + TypeScript, 仅绑定 127.0.0.1:8787)]
-   ├── Codex Adapter        ──▶ codex app-server (stdio JSON-RPC 2.0, 复用桌面登录态)
-   ├── Antigravity Adapter  ──▶ agy CLI (stream-json, 复用桌面登录态)
-   ├── Recent Sessions      ──▶ Codex thread/list+read & Antigravity brain/CLI 进度
-   ├── Screen Monitor       ──▶ node-screenshots (窗口/屏幕) + Pillow 可选压缩
-   └── Orchestrator         ──▶ 单选 / 一键转交 / 协同流水线 / 工作区写锁
+- **🧠 无感双向增量上下文同步（Shared Brain）**：房间级双同步水位线（`codexSyncedMessageId` / `agySyncedMessageId`）—— 直接切换 `Codex` ↔ `Antigravity` 就像换模型一样，自动增量注入另一方新增对话、工具操作与 `git status`，绝不重复灌入自身原生历史。
+- **⚔️ Git Worktree 并行沙箱竞技场（`worktree_arena`）**：同时为 Codex 与 Antigravity 创建独立 `git worktree` 分支并行实现同一需求，主工作区零污染；完成后直观展示双方改动文件数、`+insertions / -deletions` 与彩色 Unified Diff，支持**一键合并胜者分支并自动清理全部沙箱**。
+- **🔁 自动互审闭环状态机（`auto_review_loop`）**：`Codex 实现 → Antigravity 严格审查 (VERDICT: APPROVED | CHANGES_REQUESTED) → Codex 自动修复`（最多 2 轮），全程可中断、留存审计日志。
+- **🔎 模型 & 推理强度完全透明**：实时追踪 `thread/start` / `thread/resume` / `model/rerouted`，每条消息直接标注实际模型名（如 `gpt-6.3-astra`）、推理强度与自动同步条数；输入栏支持一键切换推理强度（`默认 / 快 / 中 / 深 / 极深`）。
+- **🖥️ 轻量单窗口快照监控 & Win32 远程排窗**：按需展开 ~40KB JPEG 窗口快照（支持主屏幕或锁定 `Antigravity` / `Codex (chatgpt.exe)` 单窗口），点击全屏双指缩放，内置「双AI并排 / 置顶 / 收起扫码页」远程窗控与防休眠保护。
+- **📱 Android 原生 APK & 免 VPN 双隧道容灾**：Capacitor 6 原生打包 + 内置相机扫码器；针对 Android 单 VPN 槽位冲突，优先使用 Cloudflare Tunnel，触发 `429` 限流时自动回退至 Windows 内置 OpenSSH `serveo.net` HTTPS 隧道。
+
+---
+
+## 🏗️ 系统架构
+
+```mermaid
+flowchart TB
+    subgraph Clients["客户端层（实时 WebSocket 双向同步）"]
+        APK["Android 原生 App<br/>Capacitor 6 + 内置扫码器"]
+        Desk["电脑端实时工作台<br/>http://127.0.0.1:8787"]
+    end
+
+    subgraph Tunnel["公网穿透容灾层（免 VPN）"]
+        CF["Cloudflare Tunnel"]
+        SV["Serveo SSH HTTPS<br/>429 自动回退"]
+    end
+
+    subgraph Gateway["Windows 本地编排网关 (Node.js + TS, 127.0.0.1)"]
+        Auth["Bearer Token / 限流鉴权"]
+        Orch["Orchestrator 编排引擎<br/>水位线同步 / 互审闭环 / 写锁"]
+        Arena["Git Worktree Arena<br/>隔离分支 / Diff 指标 / 一键合入"]
+        Screen["Screen & Window Control<br/>node-screenshots + Pillow + Win32"]
+        Store["Store & Project Journal<br/>rooms.json + .agent-bridge/WORKLOG.md"]
+    end
+
+    subgraph Runtimes["本地 AI Agent 运行时（复用桌面登录态）"]
+        Codex["codex app-server<br/>双向 JSON-RPC 2.0"]
+        Agy["agy CLI<br/>NDJSON stream-json"]
+    end
+
+    APK -->|HTTPS / WSS| CF
+    CF -.->|429 fallback| SV
+    CF --> Auth
+    SV --> Auth
+    Desk --> Auth
+    Auth --> Orch
+    Auth --> Screen
+    Orch --> Store
+    Orch --> Arena
+    Orch --> Codex
+    Orch --> Agy
+    Arena --> Codex
+    Arena --> Agy
 ```
+
+### 双水位线增量同步与沙箱竞技场流程
+
+```mermaid
+sequenceDiagram
+    participant U as User (Android / Desktop)
+    participant G as Orchestrator Gateway
+    participant A as Antigravity (agy)
+    participant C as Codex (app-server)
+    participant W as Git Worktree Arena
+
+    U->>G: Turn 1 (@agy): 给出方案 / 约定暗号
+    G->>A: 执行（无冗余同步）
+    A-->>G: 回复完成 → 更新 agySyncedMessageId
+
+    U->>G: Turn 2 (直接切 @codex): 按方案实现
+    G->>G: 计算 Codex 水位线后的增量对话 + git status
+    G->>C: 自动注入增量上下文 + 新指令
+    C-->>G: 返回实际模型/推理强度 + 代码改动 → 更新 codexSyncedMessageId
+
+    U->>G: 启动「沙箱竞技场」
+    G->>W: 创建 arena/*/codex 与 arena/*/antigravity
+    par 并行实现（主分支零污染）
+        G->>C: Codex Worktree
+        G->>A: Antigravity Worktree
+    end
+    W-->>U: 并列统计 (+add / -del) + 彩色 Diff 对比
+    U->>G: 一键采纳胜者合并
+    G->>W: merge --no-ff & 清理全部临时 worktree/分支
+```
+
+---
+
+## 📊 与现有方案定位对比
+
+| 方案 | 层级定位 | 跨厂商平等切换 | 无感增量上下文 | Git Worktree 并行 | Android 免 VPN | 窗口快照/排窗 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Agent Mobile Bridge** | 跨厂商统一控制面 | ✅ | ✅ 双水位线 | ✅ 含一键合入 | ✅ 双隧道容灾 | ✅ |
+| 官方 App（Codex / AGY） | 单厂原生遥控 | ❌ | ❌ | 部分 | ✅ | ❌ |
+| Orca / T3 Code | 开源多 Agent ADE | 多标签并行 | ❌ | ✅ | 视配置 | ❌ |
+| Grok Bot / 云端群聊 | 云端常驻协作 | 偏云端沙箱 | 频道共享 | ❌ | ✅ | ❌ |
+| RustDesk / Moonlight | 远程桌面串流 | 桌面操作 | - | - | 需组网/中继 | 整屏视频流 |
+
+---
 
 ## 🚀 快速开始
 
 ### 1. 前置依赖（Windows）
 - **Node.js 20+** 与 **Git**
 - **OpenAI Codex CLI**：`npm install -g @openai/codex`（先确认 `codex login status` 已登录）
-- **Google Antigravity CLI (`agy`)**：按官方文档安装（默认路径 `%LOCALAPPDATA%\agy\bin\agy.exe`）
-- **cloudflared**（可选，用于 Cloudflare Tunnel）：`winget install Cloudflare.cloudflared`
-- **Python + Pillow**（可选，用于将监控快照进一步压缩至 ~40KB）：如路径不在 `PATH`，可在 `config.local.json` 中设置 `"pythonPath"`
+- **Google Antigravity CLI (`agy`)**：按官方文档安装（默认 `%LOCALAPPDATA%\agy\bin\agy.exe`）
+- **cloudflared**（可选）：`winget install Cloudflare.cloudflared`
+- **Python + Pillow**（可选，用于进一步压缩窗口快照及 Win32 远程排窗；不在 `PATH` 可在 `config.local.json` 中设置 `"pythonPath"`）
 
-### 2. 安装依赖并构建
+### 2. 安装依赖、构建与运行测试
 ```powershell
 npm run install:all
 npm run build
+npm test
 ```
 
 ### 3. 一键启动电脑端
 双击仓库根目录的 [`启动手机远程桥接.bat`](./启动手机远程桥接.bat)（或运行 [`start-bridge.ps1`](./start-bridge.ps1)）：
 - 自动开启 Windows 防休眠保护（关闭窗口 / `Ctrl+C` 自动恢复）
-- 自动启动本地网关（`127.0.0.1:8787`），首次启动生成随机访问密钥至 `config.local.json`
-- 自动建立公网加密隧道并在浏览器弹出**高清白底 SVG 二维码页面**（可加 `-Tunnel serveo` 或 `-Tunnel cloudflare` 手动指定通道）
+- 启动本地网关（`127.0.0.1:8787`），首次启动在 `config.local.json` 生成随机访问密钥
+- 建立公网隧道并在电脑端打开**实时同步工作台 + 高清白底 SVG 二维码**（支持 `-Tunnel serveo` 或 `-Tunnel cloudflare`）
 
 ### 4. 连接 Android 手机
-- **推荐（原生 App）**：前往 GitHub [Releases](../../releases) 下载最新 `agent-mobile-bridge-v0.3.0.apk` 安装，打开 App 点 **「扫码连接电脑」** 扫一下浏览器弹出的二维码即可。
-- **免安装（PWA）**：直接用 Android Chrome / Edge 扫码打开 → 菜单选「添加到主屏幕」。
+- **推荐（原生 App）**：从 GitHub [Releases](https://github.com/zzqzzqzzq99/agent-mobile-bridge/releases/latest) 下载最新 `agent-mobile-bridge-v0.5.0.apk` 安装 → 打开 App 点 **「扫码连接电脑」**。
+- **免安装（PWA）**：Android Chrome / Edge 扫码打开 → 菜单选「添加到主屏幕」。
 
-> 注：若使用 `serveo.net` 备用通道且手机浏览器首次出现安全提示页，点击继续即可。使用「监控小屏」时需保持电脑**未锁屏**（可以关显示器息屏）。
+---
+
+## 🧪 自动化测试与 CI
+
+项目使用 Node.js 内置 `node:test` 与 `node:assert/strict` 构建零外部测试框架依赖的测试套件，并接入 **GitHub Actions CI**（每次 `push` / `PR` 自动验证服务端构建、全部单测/集成测与前端构建）：
+
+- `server/test/auth.test.ts`：常量时间 Token 校验、多渠道提取与 429 防爆破限流
+- `server/test/orchestrator.test.ts`：`@mention` 路由、双水位线增量上下文同步、审查结论解析、多轮 `auto_review_loop` 自动终止
+- `server/test/worktreeArena.test.ts`：真实临时 Git 仓库创建隔离 worktree、并发修改、Diff 指标统计、胜者 `--no-ff` 合并与零残留清理
+
+```powershell
+npm test
+```
+
+---
 
 ## 🛠️ 自行打包 Android APK
 
@@ -78,11 +162,13 @@ cd android
 # 产物位于 web\android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
+---
+
 ## 🔧 进阶配置（可选）
 
-### 1. 绑定固定域名（重启免重新扫码）
-创建一个 Cloudflare Named Tunnel 后，在本地 `config.local.json` 中添加：
+### 1. 绑定固定域名（Cloudflare Named Tunnel）
 ```json
+// config.local.json
 {
   "tunnelName": "your-tunnel-name",
   "tunnelUrl": "https://your-domain.example.com"
@@ -90,32 +176,13 @@ cd android
 ```
 
 ### 2. 开启两家 Agent 自主互调（MCP）
-项目内置 [`server/src/mcp/bridge-mcp.ts`](./server/src/mcp/bridge-mcp.ts)（编译后为 `server/dist/mcp/bridge-mcp.js`，提供 `ask_codex` / `ask_antigravity` 工具），按需手动注册到 `~/.codex/config.toml` 或 `~/.gemini/config/mcp_config.json`：
-
-```toml
-# ~/.codex/config.toml 示例
-[mcp_servers.agent_bridge]
-command = "node"
-args = ["<project-dir>\\server\\dist\\mcp\\bridge-mcp.js"]
-```
-
-```json
-// ~/.gemini/config/mcp_config.json 示例
-{
-  "mcpServers": {
-    "agent_bridge": {
-      "command": "node",
-      "args": ["<project-dir>\\server\\dist\\mcp\\bridge-mcp.js"]
-    }
-  }
-}
-```
+项目内置 [`server/src/mcp/bridge-mcp.ts`](./server/src/mcp/bridge-mcp.ts)（`server/dist/mcp/bridge-mcp.js`，提供 `ask_codex` / `ask_antigravity` 工具），按需注册到 `~/.codex/config.toml` 或 `~/.gemini/config/mcp_config.json`。
 
 ## 🔒 安全说明
 
-- 本地网关严格绑定 `127.0.0.1`，不直接暴露局域网端口。
-- 首次运行生成的 `config.local.json`、`data/`、`logs/`、`*.apk` 均已加入 `.gitignore`，请勿提交或分享自己的访问密钥。
-- 若怀疑密钥泄露，可调用 `POST /api/token/rotate`（需带原密钥）或删除 `config.local.json` 中的 `accessToken` 后重启服务。
+- 本地网关严格绑定 `127.0.0.1`，所有 `/api/*`（除 `/api/health`）与 `/ws` 均校验随机密钥并内置失败限流。
+- `config.local.json`、`data/`、`logs/`、`.agent-bridge/`、`*.apk` 均已加入 `.gitignore`。
+- 支持 `POST /api/token/rotate` 轮换密钥（旧设备立即失效）。
 
 ## 📄 License
 
